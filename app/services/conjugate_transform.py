@@ -482,6 +482,48 @@ def second_person_known_error(infinitive: str, moods: dict) -> dict | None:
     }
 
 
+# The order a paradigm is taught in, and the order `moods` is served in.
+# verbecc hands both levels over alphabetically, which put
+# `indicativ/prezent` fifth behind four past tenses and `conjunctiv/perfect`
+# before `conjunctiv/prezent` -- an artifact of how the data is iterated, not
+# a decision. Tenses run present, then the past by increasing distance, then
+# future; the same order lexicro-demo's MOOD_ORDER/TENSE_ORDER render
+# (e0f3a4c). Documented on /guide/conjugate, so it is a commitment: change it
+# there and in the tests together.
+_PARADIGM_ORDER: dict[str, tuple[str, ...]] = {
+    "indicativ": (
+        "prezent", "imperfect", "perfect-compus", "perfect-simplu",
+        "mai-mult-ca-perfect", "viitor-1", "viitor-1-popular", "viitor-2",
+        "viitor-2-popular",
+    ),
+    "conjunctiv": ("prezent", "perfect"),
+    "condițional": ("prezent", "perfect"),
+    "imperativ": ("imperativ", "negativ"),
+    "infinitiv": ("afirmativ",),
+    "gerunziu": ("gerunziu",),
+    "participiu": ("participiu",),
+}
+
+
+def _in_order(names, known) -> list:
+    """`names` with the `known` ones first, in that order, and the rest after
+    them, sorted. A name verbecc adds in a later release still gets served --
+    it just has no place in the paradigm yet."""
+    names = list(names)
+    return [n for n in known if n in names] + sorted(n for n in names if n not in known)
+
+
+def paradigm_ordered(moods: dict) -> dict:
+    """`moods` reordered into paradigm order at both levels. Contents untouched."""
+    return {
+        mood: {
+            tense: moods[mood][tense]
+            for tense in _in_order(moods[mood], _PARADIGM_ORDER.get(mood, ()))
+        }
+        for mood in _in_order(moods, _PARADIGM_ORDER)
+    }
+
+
 def transform(raw: dict, input_text: str) -> dict:
     """verbecc's raw conjugation dict as LexicRo's documented response."""
     verb = raw["verb"]
@@ -557,5 +599,5 @@ def transform(raw: dict, input_text: str) -> dict:
             # turns on, and normalising it would break that.
             "template": verb.get("template"),
         },
-        "moods": moods,
+        "moods": paradigm_ordered(moods),
     }

@@ -75,7 +75,7 @@ key and one daily quota.
 | `verb.infinitive` | string | The verb as looked up, without the `a` prefix. |
 | `verb.provenance` | `"template"` \| `"predicted"` | Whether the conjugation library recognised this verb. See [below](#two-kinds-of-provenance). |
 | `verb.template` | string \| null | The library's internal name for the conjugation pattern used. Kept for support conversations about a specific wrong form — see [Diacritics](#diacritics) for why its spelling is the one exception to comma-below. |
-| `moods` | object | `mood → tense → array of forms`. See the mood table below, and [A tense is not one form per person](#a-tense-is-not-one-form-per-person). |
+| `moods` | object | `mood → tense → array of forms`, **in paradigm order**: moods and tenses arrive in the order of the mood table below, which is the order a paradigm is taught in — present, then the past by increasing distance, then future. A mood or tense the library adds later comes after these. See also [A tense is not one form per person](#a-tense-is-not-one-form-per-person). |
 
 Each entry in a tense's array has:
 
@@ -92,7 +92,7 @@ Each entry in a tense's array has:
 
 | Mood | Tenses | Source |
 |---|---|---|
-| `indicativ` | prezent, imperfect, perfect-simplu, perfect-compus, mai-mult-ca-perfect, viitor-1, viitor-1-popular, viitor-2, viitor-2-popular | verbecc |
+| `indicativ` | prezent, imperfect, perfect-compus, perfect-simplu, mai-mult-ca-perfect, viitor-1, viitor-1-popular, viitor-2, viitor-2-popular | verbecc |
 | `conjunctiv` | prezent, perfect | verbecc |
 | `condițional` | prezent, perfect | derived by LexicRo |
 | `imperativ` | imperativ, negativ | verbecc, filtered to 2sg/2pl |

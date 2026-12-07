@@ -151,7 +151,11 @@ class ConjugateResponse(BaseModel):
             "mood -> tense -> forms. A tense's array is NOT guaranteed one "
             "entry per person: where Romanian has two valid forms, both are "
             "returned with identical feats (e.g. 'a avea' present 3sg gives "
-            "both 'a' and 'are')."
+            "both 'a' and 'are'). Moods and tenses arrive in paradigm order "
+            "(indicativ, conjunctiv, condițional, imperativ, infinitiv, "
+            "gerunziu, participiu; within a mood, present, then the past by "
+            "increasing distance, then future), not alphabetically. Anything "
+            "the library adds later comes after these."
         ),
     )
 
