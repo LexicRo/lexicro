@@ -3,12 +3,12 @@
 
 Run it inside the api container so it picks up DATABASE_URL:
 
-    docker-compose exec api python scripts/manage_keys.py issue \
+    docker compose exec api python scripts/manage_keys.py issue \
         --email someone@example.com --label "Early access" --tier free
 
-    docker-compose exec api python scripts/manage_keys.py list
-    docker-compose exec api python scripts/manage_keys.py revoke --prefix lxr_kJ8mN2pQ
-    docker-compose exec api python scripts/manage_keys.py set-limit \
+    docker compose exec api python scripts/manage_keys.py list
+    docker compose exec api python scripts/manage_keys.py revoke --prefix lxr_kJ8mN2pQ
+    docker compose exec api python scripts/manage_keys.py set-limit \
         --prefix lxr_kJ8mN2pQ --limit 5000
 
 Manual issuance is deliberate for now. It is a real signup path, it takes an

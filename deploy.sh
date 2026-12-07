@@ -20,10 +20,11 @@ docker compose build api
 docker compose up -d db
 docker compose run --rm api python scripts/migrate.py --apply
 
-# v1.29.2 ContainerConfig workaround, retained deliberately -- see ADR-0004.
-# `|| true`: under set -e, a nonzero exit here (e.g. the container was
-# already gone) would abort the deploy before the `up -d` below ever runs.
-docker compose rm -f api || true
+# `up -d` recreates `api` from the image built above. This used to be preceded
+# by `docker compose rm -f api || true`, kept as the v1.29.2 ContainerConfig
+# workaround. It never did anything: `rm` removes only stopped containers, and
+# `api` is running here, and the bug it answered was Compose v1's, which this
+# script stopped using. Removed with the ADR-0004 close-out.
 docker compose up -d
 
 echo "Deployed successfully"
