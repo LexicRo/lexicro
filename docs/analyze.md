@@ -112,7 +112,7 @@ they arrive mangled, so will the analysis.
 | `upos` | [Universal POS tag](https://universaldependencies.org/u/pos/). |
 | `feats` | [Universal Features](https://universaldependencies.org/u/feat/) — an object, empty for tokens with no morphology. |
 | `source` | Where the **lemma** came from. See below. |
-| `candidates` | Other readings the lexicon lists for this form, when there's more than one. See below. |
+| `candidates` | Every reading the lexicon lists for this form, when there's more than one, the chosen one included if the lexicon has it. In no meaningful order. See below. |
 
 ### The `source` field
 
@@ -145,7 +145,9 @@ figure is published yet.
 ### The `candidates` field
 
 Present on a token **only when the lexicon lists more than one reading** for
-that form. Each entry is a `{lemma, upos, feats}` the form could have been:
+that form, and then it is **every** reading the lexicon lists, not only the
+ones that were not chosen. Each entry is a `{lemma, upos, feats}` the form
+could have been:
 
 ```json
 {
@@ -191,6 +193,10 @@ Two things to know before you rely on it:
   versus pronoun — so the model legitimately returns readings the lexicon never
   offered. Treat `candidates` as "what the dictionary knows", not as a closed
   set the answer was drawn from.
+- **The order of `candidates` carries no meaning.** It is not ranked by
+  likelihood, and the position of an entry (the chosen reading's included)
+  says nothing about it. Find the chosen reading by comparing `lemma` / `upos`
+  / `feats`, never by index.
 - **Absence means one of two things, and `source` tells you which.**
   `source: "lexicon"` with no `candidates` means the form is in the lexicon and
   unambiguous. `source: "suffix"` or `"model"` means the form is not in the
@@ -199,7 +205,7 @@ Two things to know before you rely on it:
 About 35.68% of tokens in running text carry a `candidates` list. That is much
 higher than the 4.49% of lexicon *forms* that are lemma-ambiguous, mentioned
 below, and the two are not in conflict: ambiguity concentrates in common
-words, and `candidates` reports any alternative reading — including a
+words, and `candidates` reports every reading — including a
 different part of speech or different features for the same lemma — not only
 a different lemma.
 
