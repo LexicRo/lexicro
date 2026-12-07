@@ -78,12 +78,14 @@ class TokenOut(BaseModel):
     candidates: list[CandidateOut] | None = Field(
         None,
         description=(
-            "Other readings the lexicon lists for this form. Present only when "
-            "it lists more than one. The reading chosen in context is the one in "
-            "this token's own fields, and it is NOT guaranteed to appear in this "
-            "list: the lexicon disagrees with the treebank's conventions on "
-            "about 6% of tokens, so the model legitimately returns readings the "
-            "lexicon never offered."
+            "Every reading the lexicon lists for this form, not only the ones "
+            "that were not chosen. Present only when it lists more than one. The "
+            "reading chosen in context is the one in this token's own fields, "
+            "and it is NOT guaranteed to appear in this list: the lexicon "
+            "disagrees with the treebank's conventions on about 6% of tokens, so "
+            "the model legitimately returns readings the lexicon never offered. "
+            "The order carries no meaning: it is not ranked by likelihood, so "
+            "compare entries by content, never by index."
         ),
     )
 
