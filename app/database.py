@@ -10,7 +10,11 @@ load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
-engine = create_async_engine(DATABASE_URL, echo=False)
+# pool_pre_ping: test each pooled connection on checkout and replace a dead
+# one, so a Postgres restart (any deploy that recreates `db`) costs a
+# reconnect rather than a run of 500s until the stale connections cycle out.
+# The price is one round-trip per checkout, on a local socket.
+engine = create_async_engine(DATABASE_URL, echo=False, pool_pre_ping=True)
 
 AsyncSessionLocal = sessionmaker(
     engine,
