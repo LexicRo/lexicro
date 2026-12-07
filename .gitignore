@@ -32,6 +32,14 @@ __pycache__/
 # Database
 *.db
 
+# Logs. verbecc's bundled logging config attaches a RotatingFileHandler that
+# writes verbecc.log -- and up to five rotations, verbecc.log.1 to .5 -- into
+# the working directory of any process that imports it: the API, the test
+# suite, a REPL. LexicRo turns that logger down to ERROR, so the file stays
+# empty, but it is still created on every run.
+*.log
+*.log.*
+
 # Docker
 postgres_data/
 # subagent-driven-development scratch (review packages, briefs)
