@@ -41,7 +41,7 @@ MIN_BYTES="${MIN_BYTES:-200}"          # floor: catches a totally empty file
 # dump CONTAINS what it should instead; that holds at any database size.
 EXPECT_TABLE="${EXPECT_TABLE:-api_keys}"
 
-# cron runs with a minimal PATH; docker-compose usually is not on it.
+# cron runs with a minimal PATH; docker usually is not on it.
 export PATH="/usr/local/bin:/usr/bin:/bin:${PATH}"
 
 log() { printf '%s  %s\n' "$(date -u '+%Y-%m-%d %H:%M:%SZ')" "$*"; }
@@ -58,7 +58,10 @@ get_env_value() {
         | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
 }
 
-command -v docker-compose >/dev/null 2>&1 || die "docker-compose not found on PATH"
+# Compose v2, the `docker compose` plugin (ADR-0004). This used to call the v1
+# `docker-compose` binary and hard-exit without it, which is what kept v1
+# installed on the host after the rest of the stack had moved to v2.
+docker compose version >/dev/null 2>&1 || die "docker compose (v2 plugin) not available"
 cd "$COMPOSE_DIR" || die "cannot cd to $COMPOSE_DIR"
 mkdir -p "$BACKUP_DIR"
 
@@ -70,7 +73,7 @@ log "starting backup -> ${TARGET}"
 # --- dump ------------------------------------------------------------------
 # -T: no TTY (cron has none). Write to a .partial name so an interrupted run
 # never leaves a truncated file that looks like a valid backup.
-if ! docker-compose exec -T "$DB_SERVICE" \
+if ! docker compose exec -T "$DB_SERVICE" \
         pg_dump -U "$DB_USER" "$DB_NAME" 2>/dev/null | gzip > "${TARGET}.partial"; then
     rm -f "${TARGET}.partial"
     die "pg_dump failed"
@@ -114,7 +117,7 @@ log "${REMAINING} backup(s) on disk, $(du -sh "$BACKUP_DIR" | cut -f1) total"
 # --- request_log retention --------------------------------------------------
 # The table grows monotonically and is only read for rate limiting, which cares
 # about today. Without this it is unbounded.
-PRUNED="$(docker-compose exec -T "$DB_SERVICE" psql -U "$DB_USER" -d "$DB_NAME" -tAc \
+PRUNED="$(docker compose exec -T "$DB_SERVICE" psql -U "$DB_USER" -d "$DB_NAME" -tAc \
     "DELETE FROM request_log WHERE requested_at < NOW() - INTERVAL '${LOG_RETENTION_DAYS} days';" \
     2>/dev/null | tr -dc '0-9' || true)"
 log "request_log: pruned ${PRUNED:-0} row(s) older than ${LOG_RETENTION_DAYS} days"

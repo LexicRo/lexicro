@@ -35,7 +35,7 @@ coming back.
 Verify it survives a real reboot rather than trusting the config:
 
 ```bash
-docker-compose up -d
+cd /opt/lexicro && docker compose up -d
 sudo reboot
 # wait ~60s, then from your machine:
 curl.exe -s -o NUL -w "%{http_code}`n" https://api.lexicro.com/health
@@ -59,7 +59,7 @@ Add to **each** service in `docker-compose.yml`:
 ```
 
 Caps each container at 30 MB. Applies to newly created containers, so it takes
-effect on the next `docker-compose up -d --build`.
+effect on the next `docker compose up -d --build`.
 
 Check what has already accumulated:
 
@@ -238,9 +238,13 @@ docker image prune -f
 
 ## Before you go — five commands
 
+Run from `/opt/lexicro`: `docker compose` finds `docker-compose.yml` in the
+current directory, and anywhere else it reports no project.
+
 ```bash
-docker-compose ps                                    # both Up, db healthy
-sudo bash /opt/lexicro/scripts/backup.sh                   # backup works
+cd /opt/lexicro
+docker compose ps                                    # both Up, db healthy
+sudo bash /opt/lexicro/scripts/backup.sh             # backup works
 sudo crontab -l                                      # cron installed
 df -h / && free -m                                   # disk and memory headroom
 curl -s -o /dev/null -w "%{http_code}\n" https://api.lexicro.com/health
@@ -253,23 +257,23 @@ curl.exe -s -o NUL -w "%{http_code}`n" https://api.lexicro.com/guide
 ```
 
 ---
-## Recreating the db container — known compose bug
+## Recreating the db container
 
-`docker-compose` 1.29.2 fails with `KeyError: 'ContainerConfig'` when recreating
-a container against a newer Docker Engine image format. It appears whenever a
-change touches the `db` service.
+Everything here uses Compose v2, the `docker compose` plugin (with a space),
+per ADR-0004.
+The v1 `docker-compose` 1.29.2 binary failed with `KeyError: 'ContainerConfig'`
+when recreating a container, and this section used to carry a
+`rm -sf db api` workaround for it. v2 does not have the bug, so a change to the
+`db` service is an ordinary `up -d`. Take a dump first anyway:
 
-Workaround — take a dump first, then force removal rather than in-place recreate:
+    cd /opt/lexicro
+    docker compose exec -T db pg_dump -U postgres lexicro | gzip > /root/pre-change.sql.gz
+    docker compose up -d
 
-    docker-compose exec -T db pg_dump -U postgres lexicro | gzip > /root/pre-change.sql.gz
-    docker-compose rm -sf db api
-    docker-compose up -d
-
-Data lives in the named volume `postgres_data`, which `rm` does not touch.
-
-Root cause: compose v1 (Python) is end-of-life. The v2 plugin — `docker compose`,
-with a space — does not have this bug and is a drop-in for this compose file.
-Worth migrating when there is time to test it properly.
+Data lives in the named volume `postgres_data`, which recreating the container
+does not touch. The API rides out the database restart: its connection pool
+checks each connection before use (`pool_pre_ping`, API 0.6.12), so requests
+reconnect instead of failing with 500s on stale connections.
 
 
 ## Deliberately not doing before leave
