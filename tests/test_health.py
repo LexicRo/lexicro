@@ -135,3 +135,17 @@ def _fake(value):
     async def _database_ok(*args, **kwargs):
         return value
     return _database_ok
+
+
+def test_the_connection_pool_checks_connections_before_using_them():
+    """A Postgres restart must not turn into a run of 500s.
+
+    Without pre-ping, the pool hands out connections the server has already
+    closed, and every request that draws one fails until the pool cycles them
+    out -- after each deploy that recreates the `db` container, for example.
+    With it, the pool tests each connection on checkout and replaces a dead
+    one transparently, so the request succeeds instead.
+    """
+    from app.database import engine
+
+    assert engine.sync_engine.pool._pre_ping is True
