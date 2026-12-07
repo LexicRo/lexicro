@@ -103,7 +103,7 @@ _IMPERATIVE_SLOTS = (("tu", "Sing"), ("voi", "Plur"))
 def imperative_entries(raw_entries: list[dict]) -> list[dict]:
     """The two real imperative entries, whatever shape verbecc delivers them in.
 
-    **On the pinned 2.0.3 the typed branch is the live one.** verbecc 2.0.2
+    **On the pinned 2.1.0, as on 2.0.3, the typed branch is the live one.** verbecc 2.0.2
     emitted both forms crossed with all eight pronouns -- an imperative for
     `eu` and `noi`, which Romanian does not have -- because Romanian was
     pointed at the Italian imperative person list, which also left `p` and `n`
@@ -303,7 +303,7 @@ _NOTES: tuple[dict, ...] = (
         "scope": "all",
         "code": "upstream_unverified",
         "message": (
-            "Forms come from verbecc 2.0.3 and are not exhaustively verified. "
+            "Forms come from verbecc 2.1.0 and are not exhaustively verified. "
             "Two defects outside the imperative -- the indicative present of "
             "'a min\u021bi', and the infinitive of 'a face' -- were reported "
             "upstream and corrected in 2.0.3. Both surfaced from spot checks "

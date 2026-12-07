@@ -26,7 +26,7 @@ excerpt showing the shape:
     {
       "scope": "all",
       "code": "upstream_unverified",
-      "message": "Forms come from verbecc 2.0.3 and are not exhaustively verified. ..."
+      "message": "Forms come from verbecc 2.1.0 and are not exhaustively verified. ..."
     },
     {
       "scope": "imperativ",
