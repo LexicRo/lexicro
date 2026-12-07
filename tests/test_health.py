@@ -56,6 +56,33 @@ def test_both_health_bodies_carry_the_same_keys(client, monkeypatch):
     assert healthy["version"] == degraded["version"]
 
 
+def test_head_health_returns_200_when_the_database_is_reachable(client, monkeypatch):
+    """UptimeRobot probes with HEAD, and its free plan cannot switch to GET.
+
+    FastAPI's @app.get() does not answer HEAD, so until this test the probe
+    got a 405 and passed only through UptimeRobot's GET fallback -- a check
+    that works by accident is one setting change away from not working.
+    """
+    monkeypatch.setattr(app.main, "database_ok", _fake(True))
+    response = client.head("/health")
+    assert response.status_code == 200
+    assert response.content == b""
+
+
+def test_head_health_returns_503_when_the_database_is_unreachable(client, monkeypatch):
+    """A HEAD-only monitor never sees the body: the status code is all it gets,
+    so the outage must still be a 503 over HEAD."""
+    monkeypatch.setattr(app.main, "database_ok", _fake(False))
+    response = client.head("/health")
+    assert response.status_code == 503
+
+
+def test_head_health_stays_out_of_the_openapi_schema(client):
+    """HEAD is for monitors, not a second documented operation of /health."""
+    schema = client.get("/openapi.json").json()
+    assert set(schema["paths"]["/health"]) == {"get"}
+
+
 def test_database_ok_returns_false_rather_than_raising(monkeypatch):
     """/health must answer even when the database is the thing that is broken.
 

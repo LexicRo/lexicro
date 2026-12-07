@@ -150,6 +150,10 @@ app.include_router(analyze.router, dependencies=dependencies)
 app.include_router(docs.router)          # public, no dependencies
 app.include_router(keys_router)
 
+# HEAD because UptimeRobot probes with it and its free plan cannot switch to
+# GET; FastAPI's @app.get() alone answers HEAD with 405. Kept out of the
+# schema so /health stays one documented operation, not two.
+@app.head("/health", include_in_schema=False)
 @app.get("/health", tags=["System"])
 async def health_check():
     """Liveness plus a bounded database round-trip (ADR-0028).
