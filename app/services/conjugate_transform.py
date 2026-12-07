@@ -416,6 +416,72 @@ def paradigm_contradiction(moods: dict) -> dict | None:
     }
 
 
+# verbecc#55: three templates are each shared by two verbs that differ only by
+# a diacritic, and their second person singular present ending belongs to the
+# OTHER verb -- `r:ade` serves `a rade` the 2sg of `a râde`, "you laugh".
+# Every other person is right, and so is every form built on another ending.
+#
+# Keyed by lemma, with the wrong final word verbecc serves and the right one.
+# ENUMERATED, for the same reason as `imperative_known_errors`: a 2sg present
+# is not wrong-looking. Nothing in the shape of `râzi` says it belongs to
+# a different verb.
+_SECOND_PERSON_KNOWN_ERRORS: dict[str, tuple[str, str]] = {
+    "rade": ("râzi", "razi"),
+    "comanda": ("comânzi", "comanzi"),
+    "pasa": ("peși", "pasezi"),
+}
+
+
+def second_person_known_error(infinitive: str, moods: dict) -> dict | None:
+    """A note for the three verbs whose 2sg present belongs to another verb.
+
+    The verbs are enumerated, but the tenses are COMPUTED: a tense is listed
+    only where the `tu` form actually ends in the known-wrong word. Today that
+    is `indicativ/prezent`, `conjunctiv/prezent` and
+    `indicativ/viitor-1-popular`, the last two built on the same ending. So
+    the note **self-heals** per tense: when verbecc#55's patch lands, the
+    wrong word stops appearing and the note stops being attached, without a
+    LexicRo release.
+
+    Attached to these three verbs' responses only. The note is about a verb,
+    not about the data in general, so the other 6,800-odd responses do not
+    carry it. That is the difference from `imperative_known_errors`, which is
+    standing because the imperative is in every response.
+
+    Returns None for every other verb.
+    """
+    known = _SECOND_PERSON_KNOWN_ERRORS.get(infinitive)
+    if known is None:
+        return None
+    wrong, right = known
+
+    tenses = sorted(
+        f"{mood}/{tense}"
+        for mood, mood_tenses in moods.items()
+        for tense, entries in mood_tenses.items()
+        for entry in entries
+        if entry["pronoun"] == "tu"
+        and entry["form"].split(" ")[-1] == wrong
+    )
+    if not tenses:
+        return None
+
+    return {
+        "scope": "all",
+        "code": "second_person_known_errors",
+        "message": (
+            f"The second person singular of 'a {infinitive}' is wrong in the "
+            f"tenses listed: the library serves '{wrong}' where correct "
+            f"Romanian is '{right}'. Its data gives this verb the ending of a "
+            "different verb that differs only by a diacritic. Reported "
+            "upstream; LexicRo passes the library's forms through unchanged."
+        ),
+        "verbs": (infinitive,),
+        "tenses": tuple(dict.fromkeys(tenses)),
+        "pronouns": ("tu",),
+    }
+
+
 def transform(raw: dict, input_text: str) -> dict:
     """verbecc's raw conjugation dict as LexicRo's documented response."""
     verb = raw["verb"]
@@ -473,6 +539,9 @@ def transform(raw: dict, input_text: str) -> dict:
     contradiction = paradigm_contradiction(moods)
     if contradiction:
         response_notes.append(contradiction)
+    second_person = second_person_known_error(infinitive, moods)
+    if second_person:
+        response_notes.append(second_person)
 
     return {
         "input": input_text,

@@ -71,7 +71,7 @@ key and one daily quota.
 | field | type | notes |
 |---|---|---|
 | `input` | string | The verb you requested, echoed verbatim — with the `a` prefix if you sent it. |
-| `notes` | array | Source-quality disclosures, always present, general first. Safe to render verbatim. Each entry has a `scope` (`"all"`, or a mood name), a stable `code` you may rely on, and a `message` whose wording may be revised. The `imperative_known_errors` entry also carries **`verbs`** — the lemmas it is about — and `paradigm_contradiction` carries **`tenses`**, the `mood/tense` pairs it is about, so you can flag the affected forms without parsing the message. See [Known limitations](#known-limitations). |
+| `notes` | array | Source-quality disclosures, always present, general first. Safe to render verbatim. Each entry has a `scope` (`"all"`, or a mood name), a stable `code` you may rely on, and a `message` whose wording may be revised. The `imperative_known_errors` entry also carries **`verbs`** — the lemmas it is about — and `paradigm_contradiction` carries **`tenses`**, the `mood/tense` pairs it is about. `second_person_known_errors` carries all three: `verbs`, `tenses` and **`pronouns`**. Each lets you flag the affected forms without parsing the message. See [Known limitations](#known-limitations). |
 | `verb.infinitive` | string | The verb as looked up, without the `a` prefix. |
 | `verb.provenance` | `"template"` \| `"predicted"` | Whether the conjugation library recognised this verb. See [below](#two-kinds-of-provenance). |
 | `verb.template` | string \| null | The library's internal name for the conjugation pattern used. Kept for support conversations about a specific wrong form — see [Diacritics](#diacritics) for why its spelling is the one exception to comma-below. |
@@ -214,6 +214,25 @@ error — while *a aporta* is an ordinary transitive verb wrongly marked third-p
 there the *present* is the error and `eu am aportat` is correct. A caller who needs to choose
 must do so per verb; a caller who only needs to warn a user can render the note.
 
+### When a verb is given another verb's second person
+
+Three verbs each share their conjugation pattern, in the library's data, with a different verb
+spelled the same apart from a diacritic, and they get that verb's second person singular
+present. *A rade* ("to shave") returns `tu râzi`, which belongs to *a râde* ("to laugh"); the
+correct form is `tu razi`. Likewise *a comanda* returns `tu comânzi` for `tu comanzi`, and
+*a pasa* returns `tu peși`, which is not a word, for `tu pasezi`. Every other person is right.
+The wrong form also appears in `conjunctiv prezent` and `indicativ viitor-1-popular`, which are
+built from the same ending.
+
+Those three responses carry a `second_person_known_errors` note, with the verb in `verbs`, `tu`
+in `pronouns`, and the affected `mood/tense` pairs in `tenses`, so you can flag the exact forms.
+No other verb's response carries it. The tenses are computed from the response, so the note
+disappears by itself when the upstream fix lands.
+
+The same mismatch means five verbs cannot be conjugated at all: *a râde*, *a păsa*,
+*a comânda*, *a dogorî* and *a horî*. Those return **404**, saying the verb is real but the
+library cannot currently conjugate it. See [Errors](#errors).
+
 These are reported upstream to the library maintainers. LexicRo relays the
 forms verbecc produces rather than substituting its own corrections, so
 every value in a response is traceable to one source — the alternative,
@@ -222,7 +241,8 @@ were verified and which were guessed at by whoever wrote the fix.
 
 The `notes` field in every response carries this same disclosure in
 machine-readable form — `code: "upstream_unverified"` for the general case,
-`code: "imperative_known_errors"` for the imperative — so you can surface it
+`code: "imperative_known_errors"` for the imperative, and the two verb-specific notes above —
+so you can surface it
 to your own users without hardcoding this page's wording.
 
 ---
@@ -271,7 +291,7 @@ verbecc — in a bug report about a specific form.
 | 200 | Success — including a `"predicted"` verb. See [Two kinds of provenance](#two-kinds-of-provenance). |
 | 400 | Blank or whitespace-only verb. |
 | 401 | Malformed, revoked, or inactive API key. A *missing* key is not an error — you fall back to the anonymous tier. |
-| 404 | The input isn't a recognisable Romanian verb at all. |
+| 404 | The input isn't a recognisable Romanian verb at all — or, for five real verbs (*a râde*, *a păsa*, *a comânda*, *a dogorî*, *a horî*), the library cannot currently conjugate it. The `detail` message says which. |
 | 429 | Daily rate limit exceeded. |
 
 ---
