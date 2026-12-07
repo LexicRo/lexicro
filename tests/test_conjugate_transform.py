@@ -822,3 +822,54 @@ def test_the_second_person_note_heals_itself_when_the_forms_are_fixed():
                 if entry["pronoun"] == "tu":
                     entry["form"] = entry["form"].replace("r\u00e2zi", "razi")
     assert second_person_known_error("rade", result["moods"]) is None
+
+
+# --- Paradigm order -------------------------------------------------------
+#
+# verbecc hands its moods and tenses over alphabetically, so the raw JSON put
+# `indicativ/prezent` fifth behind four past tenses and `conjunctiv/perfect`
+# before `conjunctiv/prezent`. The demo fixed what it renders (lexicro-demo
+# e0f3a4c, MOOD_ORDER/TENSE_ORDER); these pin the same order in the API, so
+# every consumer -- and anyone reading the raw JSON -- gets it.
+
+_PARADIGM = {
+    "indicativ": [
+        "prezent", "imperfect", "perfect-compus", "perfect-simplu",
+        "mai-mult-ca-perfect", "viitor-1", "viitor-1-popular", "viitor-2",
+        "viitor-2-popular",
+    ],
+    "conjunctiv": ["prezent", "perfect"],
+    "condițional": ["prezent", "perfect"],
+    "imperativ": ["imperativ", "negativ"],
+    "infinitiv": ["afirmativ"],
+    "gerunziu": ["gerunziu"],
+    "participiu": ["participiu"],
+}
+
+
+@pytest.mark.parametrize("verb", ["merge", "fi", "ninge"])
+def test_moods_come_in_paradigm_order(verb):
+    assert list(transform(raw(verb), verb)["moods"]) == list(_PARADIGM)
+
+
+@pytest.mark.parametrize("verb", ["merge", "fi", "ninge"])
+def test_tenses_come_in_paradigm_order(verb):
+    moods = transform(raw(verb), verb)["moods"]
+    assert {mood: list(tenses) for mood, tenses in moods.items()} == _PARADIGM
+
+
+def test_names_outside_the_paradigm_follow_it_sorted_rather_than_vanishing():
+    """An upstream release that adds a mood or tense must not lose it.
+
+    Known names keep paradigm order; anything else comes after them, sorted,
+    exactly as the demo's ordering layer already treats it.
+    """
+    extended = raw("merge")
+    extended["moods"]["indicativ"]["zz-nou"] = extended["moods"]["indicativ"]["prezent"]
+    extended["moods"]["indicativ"]["aa-nou"] = extended["moods"]["indicativ"]["prezent"]
+    extended["moods"]["aa-mod"] = {"prezent": extended["moods"]["indicativ"]["prezent"]}
+
+    moods = transform(extended, "merge")["moods"]
+
+    assert list(moods) == list(_PARADIGM) + ["aa-mod"]
+    assert list(moods["indicativ"]) == _PARADIGM["indicativ"] + ["aa-nou", "zz-nou"]

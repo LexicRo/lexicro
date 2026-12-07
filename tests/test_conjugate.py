@@ -215,3 +215,20 @@ def test_a_verb_the_library_cannot_conjugate_gets_an_honest_404(client, verb):
     detail = response.json()["detail"]
     assert "cannot currently conjugate" in detail
     assert "not found" not in detail.lower()
+
+
+def test_paradigm_order_survives_serialisation(client):
+    """Ordering the dict is only half of it: the JSON on the wire must keep it.
+
+    Python dicts and json.loads both preserve insertion order, so this reads
+    the order of the raw response body, not of a re-sorted copy.
+    """
+    body = client.get("/conjugate/merge").json()
+    assert list(body["moods"]) == [
+        "indicativ", "conjunctiv", "condițional", "imperativ",
+        "infinitiv", "gerunziu", "participiu",
+    ]
+    assert list(body["moods"]["indicativ"])[:4] == [
+        "prezent", "imperfect", "perfect-compus", "perfect-simplu",
+    ]
+    assert list(body["moods"]["conjunctiv"]) == ["prezent", "perfect"]
