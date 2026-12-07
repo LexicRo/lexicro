@@ -7,6 +7,8 @@ and the fields the OpenAPI schema promises.
 
 import json
 
+import pytest
+
 
 def test_health_check(client):
     response = client.get("/health")
@@ -178,3 +180,38 @@ def test_the_contradiction_note_reaches_the_wire(client):
 def test_an_ordinary_verb_carries_only_the_standing_notes(client):
     codes = [n["code"] for n in client.get("/conjugate/merge").json()["notes"]]
     assert codes == ["upstream_unverified", "imperative_known_errors"]
+
+
+def test_the_second_person_note_reaches_the_wire(client):
+    """verbecc#55. `pronouns` is a new NoteOut field, and NoteOut is the layer
+    that silently drops an undeclared one -- see the `verbs` test above."""
+    data = client.get("/conjugate/a rade").json()
+    note = [n for n in data["notes"] if n["code"] == "second_person_known_errors"]
+    assert note, "expected the second-person note"
+    assert note[0]["verbs"] == ["rade"]
+    assert note[0]["pronouns"] == ["tu"]
+    assert "indicativ/prezent" in note[0]["tenses"]
+
+
+def test_the_general_note_does_not_carry_pronouns(client):
+    notes = client.get("/conjugate/merge").json()["notes"]
+    general = [n for n in notes if n["code"] == "upstream_unverified"][0]
+    assert general.get("pronouns") is None
+
+
+@pytest.mark.parametrize(
+    "verb", ["a r\u00e2de", "p\u0103sa", "com\u00e2nda", "dogor\u00ee", "hor\u00ee"]
+)
+def test_a_verb_the_library_cannot_conjugate_gets_an_honest_404(client, verb):
+    """verbecc#55. These are real Romanian verbs that verbecc lists and then
+    fails on. Telling the user to "provide the infinitive form" was false --
+    they had.
+
+    WHEN THIS FAILS WITH A 200, THAT IS GOOD NEWS: upstream has fixed the
+    verb. Remove it from `_KNOWN_UNCONJUGATABLE` and from this list.
+    """
+    response = client.get(f"/conjugate/{verb}")
+    assert response.status_code == 404
+    detail = response.json()["detail"]
+    assert "cannot currently conjugate" in detail
+    assert "not found" not in detail.lower()

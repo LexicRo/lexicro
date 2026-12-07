@@ -41,7 +41,8 @@ class NoteOut(BaseModel):
         description=(
             "The `mood/tense` pairs this note is about, when it is about "
             "specific ones -- e.g. `indicativ/perfect-compus`. Present on "
-            "`paradigm_contradiction`; absent otherwise. Supplied so a caller "
+            "`paradigm_contradiction` and `second_person_known_errors`; "
+            "absent otherwise. Supplied so a caller "
             "can mark the affected tenses without parsing `message`."
         ),
     )
@@ -49,7 +50,8 @@ class NoteOut(BaseModel):
         None,
         description=(
             "The lemmas this note is about, when it is about a specific set "
-            "of them. Present on `imperative_known_errors`; absent on notes "
+            "of them. Present on `imperative_known_errors` and "
+            "`second_person_known_errors`; absent on notes "
             "that apply generally -- absent rather than empty, so a caller "
             "can tell 'this note names no verbs' from 'no verbs are "
             "affected'. Supplied so a caller can flag the affected forms "
@@ -57,6 +59,15 @@ class NoteOut(BaseModel):
             "of the data instead: a second person singular imperative equal "
             "to the third person singular present is the defect's signature "
             "AND the correct behaviour of many regular verbs."
+        ),
+    )
+    pronouns: list[str] | None = Field(
+        None,
+        description=(
+            "The pronouns whose forms this note is about, when it is about "
+            "specific ones. Present on `second_person_known_errors`; absent "
+            "otherwise. With `tenses`, it identifies the affected forms "
+            "exactly, so a caller can flag them without parsing `message`."
         ),
     )
 

@@ -12,6 +12,7 @@ from app.services.conjugate_transform import (
     imperative_entries,
     normalise,
     notes,
+    second_person_known_error,
     strip_pronoun,
     transform,
     ud_feats,
@@ -755,3 +756,69 @@ def test_the_synthesised_conditional_never_triggers_the_note():
     result = transform(raw("ninge"), "ninge")
     note = [n for n in result["notes"] if n["code"] == "paradigm_contradiction"][0]
     assert not [t for t in note["tenses"] if t.startswith("condi")]
+
+
+# verbecc#55. The verbs, with the wrong final word verbecc serves for `tu`.
+_HYBRID_2SG = {
+    "rade": "r\u00e2zi",
+    "comanda": "com\u00e2nzi",
+    "pasa": "pe\u0219i",
+}
+_HYBRID_TENSES = (
+    "conjunctiv/prezent",
+    "indicativ/prezent",
+    "indicativ/viitor-1-popular",
+)
+
+
+@pytest.mark.parametrize("verb", sorted(_HYBRID_2SG))
+def test_the_second_person_note_is_attached_to_its_three_verbs(verb):
+    """verbecc#55. Each of these verbs shares a template with a verb that
+    differs only by a diacritic, and gets that verb's 2sg present: `a rade`
+    is served `tu r\u00e2zi`, "you laugh". The note names the verb, the
+    pronoun, and the tenses where the wrong form actually appears."""
+    result = transform(raw(verb), verb)
+    note = [
+        n for n in result["notes"] if n["code"] == "second_person_known_errors"
+    ]
+    assert len(note) == 1
+    assert note[0]["verbs"] == (verb,)
+    assert note[0]["pronouns"] == ("tu",)
+    assert note[0]["tenses"] == _HYBRID_TENSES
+    assert _HYBRID_2SG[verb] in note[0]["message"]
+
+
+@pytest.mark.parametrize("verb", ["merge", "ninge", "face"])
+def test_other_verbs_do_not_carry_the_second_person_note(verb):
+    """Per-verb, not standing: the other 6,800-odd responses are unchanged."""
+    codes = [n["code"] for n in transform(raw(verb), verb)["notes"]]
+    assert "second_person_known_errors" not in codes
+
+
+def test_the_second_person_verbs_are_still_actually_wrong():
+    """The list is a claim about upstream, and this is what keeps it honest.
+
+    When verbecc#55's patch lands, `a rade` stops being served `tu r\u00e2zi`
+    and THIS TEST FAILS -- which is good news, not a regression. Do not
+    "repair" the assertion. Drop the verb from `_SECOND_PERSON_KNOWN_ERRORS`,
+    and if the table empties, delete the note. (The note itself already stops
+    appearing on its own; this test makes sure the code that lists the verbs
+    does not outlive the defect.)
+    """
+    for verb, wrong in _HYBRID_2SG.items():
+        present = transform(raw(verb), verb)["moods"]["indicativ"]["prezent"]
+        tu = [e for e in present if e["pronoun"] == "tu"][0]["form"]
+        assert tu == wrong, f"{verb} may have been fixed upstream (verbecc#55)"
+
+
+def test_the_second_person_note_heals_itself_when_the_forms_are_fixed():
+    """The verbs are enumerated, but the tenses are computed from the
+    response. With the wrong word gone -- here, replaced by hand, as the
+    upstream patch would -- there is nothing to report and no note."""
+    result = transform(raw("rade"), "rade")
+    for tenses in result["moods"].values():
+        for entries in tenses.values():
+            for entry in entries:
+                if entry["pronoun"] == "tu":
+                    entry["form"] = entry["form"].replace("r\u00e2zi", "razi")
+    assert second_person_known_error("rade", result["moods"]) is None
