@@ -142,7 +142,7 @@ defect: `verb.infinitive` is the datum verbecc looked up rather than one it
 generated, and the negative imperative 2sg is invariantly `nu` + infinitive in
 Romanian. Neither substitutes a linguistic judgement for verbecc's.
 
-- **Resource:** [verbecc](https://github.com/bretttolbert/verbecc) 2.0.3
+- **Resource:** [verbecc](https://github.com/bretttolbert/verbecc) 2.1.0
 - **Author:** Brett Tolbert
 - **Licence:** [LGPL-3.0](https://www.gnu.org/licenses/lgpl-3.0.html)
 
