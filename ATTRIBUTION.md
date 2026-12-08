@@ -17,6 +17,12 @@ request are resolved directly from this lexicon.
 - **Handle:** http://hdl.handle.net/11356/1041
 - **Publisher:** Jožef Stefan Institute
 - **Licence:** [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+- **Changes made:** the service reads the lexicon with `ș`/`ț` folded to
+  comma-below, and applies a short list of LexicRo's own corrections on load
+  (since engine 0.4.2): the `niciun`/`nicio`/`niciunul` paradigm in current
+  one-word spelling, the noun `parcare`, and `site` as "website", with the two
+  readings of the form `site` as `sită` ("sieve") removed. The lexicon file
+  itself is unmodified.
 
 > Erjavec, Tomaž et al. *MULTEXT-East free lexicons 4.0*, Slovenian language
 > resource repository CLARIN.SI, 2010. http://hdl.handle.net/11356/1041
