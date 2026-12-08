@@ -97,7 +97,9 @@ class SentenceOut(BaseModel):
 class AnalyzeResponse(BaseModel):
     model_version: str = Field(
         ...,
-        description="Frozen weights + lexicon + tagset. Identical input and "
+        description="Frozen weights + lexicon + tagset, plus the engine "
+                    "release that reads them (e.g. "
+                    "'phase2-baseline-0.1+nlp0.4.1'). Identical input and "
                     "model_version always yield identical values for every "
                     "field below.",
     )
