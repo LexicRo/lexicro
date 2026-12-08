@@ -25,7 +25,7 @@ curl -X POST https://api.lexicro.com/analyze \
 
 ```json
 {
-  "model_version": "phase2-baseline-0.1",
+  "model_version": "phase2-baseline-0.2+nlp0.5.0",
   "truncated": false,
   "sentences": [
     {
@@ -40,7 +40,8 @@ curl -X POST https://api.lexicro.com/analyze \
             "Gender": "Masc",
             "Number": "Plur"
           },
-          "source": "lexicon"
+          "source": "lexicon",
+          "confidence": 0.9973
         }
       ]
     }
@@ -104,7 +105,7 @@ use comma-below.
 
 | field | notes |
 |---|---|
-| `model_version` | Identifies the exact weights, lexicon and tagset used, and the release of the analysis engine that reads them, e.g. `phase2-baseline-0.1+nlp0.4.3`: the artefacts' name, then `+nlp` and the engine version. The three artefacts are versioned together as one unit, so pinning this pins all three and the engine, and any change to them is meant to bump it. Every engine release changes the string by construction, even one that changes no output. **For the artefacts, that is a contract we hold ourselves to, not something the service currently verifies:** nothing yet fails a release when the artefacts change and their name does not. If you depend on reproducibility, pin `model_version` and check it on every response. The set of fields present can also grow over time. |
+| `model_version` | Identifies the exact weights, lexicon and tagset used, and the release of the analysis engine that reads them, e.g. `phase2-baseline-0.2+nlp0.5.0`: the artefacts' name, then `+nlp` and the engine version. The three artefacts are versioned together as one unit, so pinning this pins all three and the engine, and any change to them is meant to bump it. Every engine release changes the string by construction, even one that changes no output. **For the artefacts, that is a contract we hold ourselves to, not something the service currently verifies:** nothing yet fails a release when the artefacts change and their name does not. If you depend on reproducibility, pin `model_version` and check it on every response. The set of fields present can also grow over time. |
 | `truncated` | Whether any sentence exceeded the model's internal length limit. Tokens past the cut are still returned, with `upos: "X"` and no `source`. |
 | `sentences[]` | One entry per detected sentence. |
 | `sentences[].tokens[]` | One entry per token, in order. |
@@ -119,6 +120,7 @@ use comma-below.
 | `feats` | [Universal Features](https://universaldependencies.org/u/feat/) — an object, empty for tokens with no morphology. |
 | `source` | Where the **lemma** came from. See below. |
 | `candidates` | Every reading the lexicon lists for this form, when there's more than one, the chosen one included if the lexicon has it. In no meaningful order. See below. |
+| `confidence` | How likely the chosen `upos` + `feats` are to be right, 0 to 1, calibrated. Not about the lemma. See below. |
 
 ### The `source` field
 
@@ -127,9 +129,9 @@ This is provenance, not confidence: it tells you which subsystem produced the
 
 | value | meaning | lemma accuracy, class average |
 |---|---|---|
-| `lexicon` | Exact dictionary lookup. The word is in a 352,004-form lexicon and its lemma is a fact, not a prediction. | 96.3% |
+| `lexicon` | Exact dictionary lookup. The word is in a 352,004-form lexicon and its lemma is a fact, not a prediction. | 96.5% |
 | `suffix` | Not in the lexicon; resolved by morphological suffix rules derived from that lexicon. | — |
-| `model` | Not in the lexicon; predicted by the neural model. Punctuation, numerals, neologisms, proper nouns, foreign words, typos. | 93.3% (combined with `suffix`) |
+| `model` | Not in the lexicon; predicted by the neural model. Punctuation, numerals, neologisms, proper nouns, foreign words, typos. | 96.7% (combined with `suffix`) |
 
 About 73% of tokens in ordinary text come back as `lexicon`.
 
@@ -140,13 +142,12 @@ class on the RRT test split — a population figure, not a per-token score, and
 This matters most for `model`: a full stop and a genuine neologism both come
 back as `model`, and the class average blends a token that is trivially always
 right (punctuation) with tokens that are genuinely hard (unseen words). The
-93.3% says nothing about which kind *this* token was.
+96.7% says nothing about which kind *this* token was.
 
 **So `source` is not a trust signal, and the table above is not one either —
 do not threshold on it.** If you want to know whether a specific word was
-*ambiguous*, read `candidates` below: it is the one field that speaks about an
-individual token rather than a class of them. No general per-token confidence
-figure is published yet.
+*ambiguous*, read `candidates` below. For a per-token figure on the tag (not
+the lemma), read `confidence`.
 
 ### The `candidates` field
 
@@ -217,6 +218,36 @@ a different lemma.
 
 ---
 
+### The `confidence` field
+
+The model's probability for the tag it chose, `upos` and `feats` together,
+**calibrated**: a temperature fitted on the treebank's held-out dev split, so
+that tokens reported at 0.9 are right about 90% of the time. On the RRT test
+split the expected calibration error is **1.03%**: the gap between reported
+confidence and actual accuracy, averaged over confidence bands.
+
+```json
+{"form": "era", "lemma": "fi", "upos": "VERB", "source": "lexicon", "confidence": 0.6475}
+```
+
+That is *"În era modernă…"* ("In the modern era…"), where the model reads `era`
+as the verb *a fi* and gets it wrong; every other token in the sentence comes
+back between 0.98 and 0.999. Confidence flags that answer as doubtful. It does
+not correct it.
+
+Three things it is not:
+
+- **Not about the lemma.** A lemma follows from the tag and the dictionary; where
+  it came from is `source`. A confident tag with `source: "model"` can still carry
+  a wrong lemma for an unknown word.
+- **Not comparable across `model_version`s.** The temperature is refitted with
+  every model. Thresholds you tune on one version need checking on the next.
+- **Absent on truncated tokens**, which nothing analysed (see `truncated`).
+
+Most tokens in ordinary text come back above 0.95. A low value is the useful
+signal: the model was choosing between readings, which `candidates` usually
+shows.
+
 ## Worked example: why context matters
 
 ```json
@@ -246,28 +277,33 @@ is analysed separately — matching the convention used by Romanian treebanks.
 
 ## Accuracy
 
-Measured on the UD Romanian RRT test split (16,311 tokens, gold tokenisation):
+Measured on the UD Romanian RRT test split (16,311 tokens), model
+`phase2-baseline-0.2`:
 
-| metric | |
-|---|---|
-| UPOS accuracy | 98.14% |
-| Morphological features (F1) | 98.43% |
-| Lemma accuracy | 95.50% |
-| All three correct | 93.31% |
+| metric | gold tokenisation | raw text |
+|---|---|---|
+| UPOS accuracy | 98.17% | 97.84% |
+| Morphological features (F1) | 98.52% | — |
+| Lemma accuracy | 96.55% | 96.33% |
+| All three correct | 94.31% | 94.23% |
 
-Sliced by dictionary coverage:
+Sliced by dictionary coverage (gold tokenisation):
 
 | | tokens | UPOS | lemma |
 |---|---|---|---|
-| in lexicon | 11,898 | 98.27% | 96.34% |
-| out of lexicon | 4,413 | 97.80% | 93.25% |
+| in lexicon | 11,898 | 98.27% | 96.51% |
+| out of lexicon | 4,413 | 97.92% | 96.65% |
+
+`confidence` is calibrated to 1.03% expected calibration error on the same split.
 
 Two honest caveats:
 
-**These are gold-token evaluations** — the standard convention for Universal
-Dependencies results, which is what makes them comparable to published work. The
-API tokenises raw text itself, so end-to-end accuracy on arbitrary input is a
-different and unmeasured quantity.
+**Gold tokenisation is the standard convention** for Universal Dependencies
+results, which is what makes that column comparable to published work. The
+**raw text** column is what you get: the API splits sentences and words itself,
+and a word it cuts differently from the treebank counts as wrong however it is
+tagged (tokens aligned by character span, as in the CoNLL 2018 shared task;
+99.64% of tokens match). Both columns use the treebank's sentence boundaries.
 
 **RRT's lemmas and XPOS are automatically produced**, per the treebank's own
 metadata; UPOS and features are converted with corrections. Lemma accuracy is
@@ -286,8 +322,9 @@ Worth knowing before you build on it:
   sentence per request for exact control.
 - **The model never abstains.** Given a typo or an invented word it returns a
   plausible analysis rather than an error. `source` tells you when a lemma was
-  predicted rather than looked up, and `candidates` shows what it was choosing
-  between when the word was ambiguous.
+  predicted rather than looked up, `candidates` shows what it was choosing
+  between when the word was ambiguous, and a low `confidence` shows when the
+  choice was close.
 - **Very long sentences are truncated.** If a single sentence exceeds the
   model's internal limit, the response carries `"truncated": true`. Tokens past
   the cut are still returned — so your token count matches your input — but with

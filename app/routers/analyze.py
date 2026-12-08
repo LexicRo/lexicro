@@ -28,7 +28,7 @@ from lexicro_nlp.analyzer import Analyzer
 
 router = APIRouter(prefix="", tags=["Analysis"])
 
-MODEL_DIR = os.environ.get("LEXICRO_MODEL_DIR", "/models/analyze-v1")
+MODEL_DIR = os.environ.get("LEXICRO_MODEL_DIR", "/models/analyze-v2")
 
 
 @lru_cache(maxsize=1)
@@ -88,6 +88,19 @@ class TokenOut(BaseModel):
             "compare entries by content, never by index."
         ),
     )
+    confidence: float | None = Field(
+        None,
+        ge=0,
+        le=1,
+        description=(
+            "How likely the chosen part of speech and features (upos + feats, "
+            "together) are to be right: the model's probability for that tag, "
+            "calibrated on held-out data so that tokens reported at 0.9 are "
+            "right about 90% of the time. It says nothing about the lemma: "
+            "'source' tells you where the lemma came from. Rounded to 4 "
+            "places. Absent when the token fell past the truncation limit."
+        ),
+    )
 
 
 class SentenceOut(BaseModel):
@@ -99,7 +112,7 @@ class AnalyzeResponse(BaseModel):
         ...,
         description="Frozen weights + lexicon + tagset, plus the engine "
                     "release that reads them (e.g. "
-                    "'phase2-baseline-0.1+nlp0.4.3'). Identical input and "
+                    "'phase2-baseline-0.2+nlp0.5.0'). Identical input and "
                     "model_version always yield identical values for every "
                     "field below.",
     )

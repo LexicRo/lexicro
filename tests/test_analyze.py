@@ -103,3 +103,25 @@ def test_openapi_exposes_candidates(client):
     schema = client.get("/openapi.json").json()
     assert "candidates" in schema["components"]["schemas"]["TokenOut"]["properties"]
     assert "CandidateOut" in schema["components"]["schemas"]
+
+
+# ---- confidence (ADR-0033) -------------------------------------------------
+
+def test_token_carries_its_confidence(fake, client):
+    fake(Analysis(sentences=[[Token("casă", "casă", "NOUN", {}, "lexicon", None, 0.9731)]]))
+    tok = client.post("/analyze", json={"text": "casă"}).json()["sentences"][0]["tokens"][0]
+    assert tok["confidence"] == 0.9731
+
+
+def test_token_without_confidence_omits_the_key(fake, client):
+    # A truncated token, or an export with no fitted temperature.
+    fake(Analysis(sentences=[[Token("x", "x", "X", {})]], truncated=True))
+    tok = client.post("/analyze", json={"text": "x"}).json()["sentences"][0]["tokens"][0]
+    assert "confidence" not in tok
+
+
+def test_openapi_documents_confidence_as_a_probability_of_the_tag(client):
+    schema = client.get("/openapi.json").json()
+    prop = schema["components"]["schemas"]["TokenOut"]["properties"]["confidence"]
+    assert prop["anyOf"][0]["minimum"] == 0 and prop["anyOf"][0]["maximum"] == 1
+    assert "lemma" in prop["description"] and "calibrat" in prop["description"]
