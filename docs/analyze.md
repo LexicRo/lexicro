@@ -230,10 +230,11 @@ confidence and actual accuracy, averaged over confidence bands.
 {"form": "era", "lemma": "fi", "upos": "VERB", "source": "lexicon", "confidence": 0.6475}
 ```
 
-That is *"În era modernă…"* ("In the modern era…"), where the model reads `era`
-as the verb *a fi* and gets it wrong; every other token in the sentence comes
-back between 0.98 and 0.999. Confidence flags that answer as doubtful. It does
-not correct it.
+That is the first `era` in *"În era modernă totul era altfel."* ("In the modern
+era everything was different"), where the model reads it as the verb *a fi* and
+gets it wrong. The rest of the sentence comes back between 0.98 and 0.999,
+except the second `era`, rightly *a fi*, at 0.8995. Confidence flags the wrong
+answer as the most doubtful in the sentence. It does not correct it.
 
 Three things it is not:
 
