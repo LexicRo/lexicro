@@ -28,7 +28,7 @@ from lexicro_nlp.analyzer import Analyzer
 
 router = APIRouter(prefix="", tags=["Analysis"])
 
-MODEL_DIR = os.environ.get("LEXICRO_MODEL_DIR", "/models/analyze-v2")
+MODEL_DIR = os.environ.get("LEXICRO_MODEL_DIR", "/models/analyze-v3")
 
 
 @lru_cache(maxsize=1)
@@ -112,7 +112,7 @@ class AnalyzeResponse(BaseModel):
         ...,
         description="Frozen weights + lexicon + tagset, plus the engine "
                     "release that reads them (e.g. "
-                    "'phase2-baseline-0.2+nlp0.5.0'). Identical input and "
+                    "'phase2-baseline-0.3+nlp0.6.0'). Identical input and "
                     "model_version always yield identical values for every "
                     "field below.",
     )

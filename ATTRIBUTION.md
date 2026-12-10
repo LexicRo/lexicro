@@ -75,6 +75,24 @@ agreement between two converters. This is the standard benchmark for Romanian
 and the figures are comparable to published work, but the distinction is worth
 stating rather than glossing.
 
+**Changes made:** since model `phase2-baseline-0.2`, training applies two
+LexicRo corrections to RRT train's gold annotation (the form `site`). The test
+split is used as released.
+
+---
+
+## LexicRo training supplement
+
+**Used for:** training only, alongside RRT train, since model
+`phase2-baseline-0.3`. 140 sentences written by LexicRo and checked by a native
+speaker, in RRT's annotation conventions, teaching two readings RRT train lacks:
+`era` as the noun *eră* and `mai` as the month. A separate 60-sentence probe,
+never trained on, measures them.
+
+- **Source:** `supplement/` in the `lexicro-nlp` repository
+- **Licence:** [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/),
+  the licence of the MULTEXT-East lexicon its pre-tagging drew on
+
 ---
 
 ## Romanian BERT
@@ -107,6 +125,8 @@ For clarity about how each CC BY-SA 4.0 resource enters the service:
 - The **UD Romanian RRT treebank** is used as training and evaluation data. The
   treebank itself is not redistributed, and the resulting model weights are not
   distributed — they are reached only through the API.
+- The **LexicRo training supplement** is used the same way, as training data
+  for those weights.
 
 A contributor to the UD Romanian RRT treebank has confirmed CC BY-SA 4.0 as the
 applicable licence for that resource. Attribution as required by both licences

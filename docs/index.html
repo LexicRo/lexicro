@@ -245,8 +245,8 @@ h2{
     <div class="live-dot"></div>
     <div class="live-content">
       <div class="live-label">Phase 2 is live</div>
-      <div class="live-text"><strong>The morphological analyser is shipped.</strong> <code>/analyze</code> returns lemma, part of speech and full morphology for every token in context - 98.17% POS accuracy, 96.55% lemma accuracy (UD Romanian test split, gold tokenisation). Conjugation is live too. Free tier: 1,000 requests/day, no credit card.</div>
-      <div class="live-text">Measured on the UD Romanian RRT test split with gold tokenisation: the standard Romanian benchmark, comparable to published results. On raw text, tokenised by the API itself, lemma accuracy is 96.33%.</div>
+      <div class="live-text"><strong>The morphological analyser is shipped.</strong> <code>/analyze</code> returns lemma, part of speech and full morphology for every token in context - 98.22% POS accuracy, 96.56% lemma accuracy (UD Romanian test split, gold tokenisation). Conjugation is live too. Free tier: 1,000 requests/day, no credit card.</div>
+      <div class="live-text">Measured on the UD Romanian RRT test split with gold tokenisation: the standard Romanian benchmark, comparable to published results. On raw text, tokenised by the API itself, lemma accuracy is 96.35%.</div>
       <div class="live-links">
         <a class="live-link live-link-demo" href="https://demo.lexicro.com" target="_blank" rel="noopener">Try the demo →</a>
         <a class="live-link" href="https://api.lexicro.com/guide" target="_blank" rel="noopener">Documentation →</a>
@@ -298,7 +298,7 @@ h2{
 
   <p>We're not starting from scratch. The data and models are there — they just need engineering:</p>
 
-  <p><strong>Data:</strong> the MULTEXT-East Romanian word-form lexicon (428k entries, CC BY-SA 4.0), and the UD Romanian RRT treebank (9.5k annotated sentences, CC BY-SA 4.0, developed at RACAI). Full citations on the <a href="https://api.lexicro.com/attribution">attribution page</a>.</p>
+  <p><strong>Data:</strong> the MULTEXT-East Romanian word-form lexicon (428k entries, CC BY-SA 4.0), the UD Romanian RRT treebank (9.5k annotated sentences, CC BY-SA 4.0, developed at RACAI), and 140 training sentences written by LexicRo (CC BY-SA 4.0). Full citations on the <a href="https://api.lexicro.com/attribution">attribution page</a>.</p>
 
   <p><strong>Models:</strong> <code>bert-base-romanian-cased-v1</code> fine-tuned for morphological tagging, paired with lexicon lookup — the model resolves what the dictionary cannot, the dictionary supplies what the model would only guess at. verbecc for conjugation, extended.</p>
 
@@ -310,8 +310,8 @@ h2{
     dictionary lookup — it knows that <em>sare</em> is the noun <strong>sare</strong> ("salt") in
     <em>Pune sare în mâncare</em> and the verb <strong>sări</strong> ("to jump") in
     <em>Pisica sare pe masă</em>. Measured on the UD Romanian RRT test split with gold tokenisation:
-    <strong>98.17%</strong> part-of-speech accuracy, <strong>98.52%</strong> morphological features
-    (F1), <strong>96.55%</strong> lemma accuracy. Full numbers and caveats in the
+    <strong>98.22%</strong> part-of-speech accuracy, <strong>98.55%</strong> morphological features
+    (F1), <strong>96.56%</strong> lemma accuracy. Full numbers and caveats in the
     <a href="https://api.lexicro.com/guide" style="color:var(--green)">documentation</a>.
   </div>
   

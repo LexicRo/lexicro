@@ -45,7 +45,7 @@ context**. A dictionary can tell you *era* is either the imperfect of **a fi**
 ("to be") or a noun meaning "epoch"; it cannot tell you which one you are
 looking at. This endpoint can.
 
-Accuracy on the UD Romanian RRT test split: **98.17%** UPOS, **96.55%** lemma.
+Accuracy on the UD Romanian RRT test split: **98.22%** UPOS, **96.56%** lemma.
 
 [Full documentation](https://api.lexicro.com/guide) | [Attribution](https://api.lexicro.com/attribution)
 """
