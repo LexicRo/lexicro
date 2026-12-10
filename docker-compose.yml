@@ -29,7 +29,7 @@ services:
       TALLY_WEBHOOK_SECRET: ${TALLY_WEBHOOK_SECRET}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
       DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD}@db:5432/lexicro
-      LEXICRO_MODEL_DIR: /models/analyze-v2
+      LEXICRO_MODEL_DIR: /models/analyze-v3
       OMP_NUM_THREADS: "2"
       TOKENIZERS_PARALLELISM: "false"
     volumes:
@@ -46,7 +46,7 @@ services:
     # and adding one for a healthcheck would mean an apt layer on every build.
     # urlopen raises on any non-2xx, which is the behaviour wanted.
     #
-    # start_period covers model load -- the API reads analyze-v2 off a read-only
+    # start_period covers model load -- the API reads analyze-v3 off a read-only
     # volume at startup, and failures during that window are not counted, so a
     # slow boot does not flap the container into `unhealthy`.
     healthcheck:

@@ -25,7 +25,7 @@ curl -X POST https://api.lexicro.com/analyze \
 
 ```json
 {
-  "model_version": "phase2-baseline-0.2+nlp0.5.0",
+  "model_version": "phase2-baseline-0.3+nlp0.6.0",
   "truncated": false,
   "sentences": [
     {
@@ -41,7 +41,7 @@ curl -X POST https://api.lexicro.com/analyze \
             "Number": "Plur"
           },
           "source": "lexicon",
-          "confidence": 0.9973
+          "confidence": 0.998
         }
       ]
     }
@@ -105,7 +105,7 @@ use comma-below.
 
 | field | notes |
 |---|---|
-| `model_version` | Identifies the exact weights, lexicon and tagset used, and the release of the analysis engine that reads them, e.g. `phase2-baseline-0.2+nlp0.5.0`: the artefacts' name, then `+nlp` and the engine version. The three artefacts are versioned together as one unit, so pinning this pins all three and the engine, and any change to them is meant to bump it. Every engine release changes the string by construction, even one that changes no output. **For the artefacts, that is a contract we hold ourselves to, not something the service currently verifies:** nothing yet fails a release when the artefacts change and their name does not. If you depend on reproducibility, pin `model_version` and check it on every response. The set of fields present can also grow over time. |
+| `model_version` | Identifies the exact weights, lexicon and tagset used, and the release of the analysis engine that reads them, e.g. `phase2-baseline-0.3+nlp0.6.0`: the artefacts' name, then `+nlp` and the engine version. The three artefacts are versioned together as one unit, so pinning this pins all three and the engine, and any change to them is meant to bump it. Every engine release changes the string by construction, even one that changes no output. **For the artefacts, that is a contract we hold ourselves to, not something the service currently verifies:** nothing yet fails a release when the artefacts change and their name does not. If you depend on reproducibility, pin `model_version` and check it on every response. The set of fields present can also grow over time. |
 | `truncated` | Whether any sentence exceeded the model's internal length limit. Tokens past the cut are still returned, with `upos: "X"` and no `source`. |
 | `sentences[]` | One entry per detected sentence. |
 | `sentences[].tokens[]` | One entry per token, in order. |
@@ -129,9 +129,9 @@ This is provenance, not confidence: it tells you which subsystem produced the
 
 | value | meaning | lemma accuracy, class average |
 |---|---|---|
-| `lexicon` | Exact dictionary lookup. The word is in a 352,004-form lexicon and its lemma is a fact, not a prediction. | 96.5% |
+| `lexicon` | Exact dictionary lookup. The word is in a 352,004-form lexicon and its lemma is a fact, not a prediction. | 96.55% |
 | `suffix` | Not in the lexicon; resolved by morphological suffix rules derived from that lexicon. | — |
-| `model` | Not in the lexicon; predicted by the neural model. Punctuation, numerals, neologisms, proper nouns, foreign words, typos. | 96.7% (combined with `suffix`) |
+| `model` | Not in the lexicon; predicted by the neural model. Punctuation, numerals, neologisms, proper nouns, foreign words, typos. | 96.60% (combined with `suffix`) |
 
 About 73% of tokens in ordinary text come back as `lexicon`.
 
@@ -142,7 +142,7 @@ class on the RRT test split — a population figure, not a per-token score, and
 This matters most for `model`: a full stop and a genuine neologism both come
 back as `model`, and the class average blends a token that is trivially always
 right (punctuation) with tokens that are genuinely hard (unseen words). The
-96.7% says nothing about which kind *this* token was.
+96.60% says nothing about which kind *this* token was.
 
 **So `source` is not a trust signal, and the table above is not one either —
 do not threshold on it.** If you want to know whether a specific word was
@@ -223,18 +223,20 @@ a different lemma.
 The model's probability for the tag it chose, `upos` and `feats` together,
 **calibrated**: a temperature fitted on the treebank's held-out dev split, so
 that tokens reported at 0.9 are right about 90% of the time. On the RRT test
-split the expected calibration error is **1.03%**: the gap between reported
+split the expected calibration error is **1.01%**: the gap between reported
 confidence and actual accuracy, averaged over confidence bands.
 
 ```json
-{"form": "era", "lemma": "fi", "upos": "VERB", "source": "lexicon", "confidence": 0.6475}
+{"form": "umoarea", "lemma": "umoare", "upos": "ADJ", "source": "lexicon", "confidence": 0.7165}
 ```
 
-That is the first `era` in *"În era modernă totul era altfel."* ("In the modern
-era everything was different"), where the model reads it as the verb *a fi* and
-gets it wrong. The rest of the sentence comes back between 0.98 and 0.999,
-except the second `era`, rightly *a fi*, at 0.8995. Confidence flags the wrong
-answer as the most doubtful in the sentence. It does not correct it.
+That is the first `umoarea` ("the humour", as in the eye's vitreous humour) in
+a sentence from the RRT test split: *"Când acidul este descompus, umoarea
+vitroasă își schimbă consistența […] în umoarea vitroasă."* The model tags it
+as an adjective and gets it wrong. The second `umoarea`, rightly a noun, comes
+back at 0.9608, and the other 27 tokens between 0.98 and 0.999. Confidence flags
+the wrong answer as the most doubtful in the sentence. It does not correct it.
+The lemma, `umoare`, is right both times: confidence is about the tag.
 
 Three things it is not:
 
@@ -279,23 +281,30 @@ is analysed separately — matching the convention used by Romanian treebanks.
 ## Accuracy
 
 Measured on the UD Romanian RRT test split (16,311 tokens), model
-`phase2-baseline-0.2`:
+`phase2-baseline-0.3`, trained on UD Romanian RRT train plus 140 LexicRo-written,
+native-speaker-checked sentences (and LexicRo's two gold corrections):
 
 | metric | gold tokenisation | raw text |
 |---|---|---|
-| UPOS accuracy | 98.17% | 97.84% |
-| Morphological features (F1) | 98.52% | — |
-| Lemma accuracy | 96.55% | 96.33% |
-| All three correct | 94.31% | 94.23% |
+| UPOS accuracy | 98.22% | 97.89% |
+| Morphological features (F1) | 98.55% | — |
+| Lemma accuracy | 96.56% | 96.35% |
+| All three correct | 94.32% | 94.23% |
 
 Sliced by dictionary coverage (gold tokenisation):
 
 | | tokens | UPOS | lemma |
 |---|---|---|---|
-| in lexicon | 11,898 | 98.27% | 96.51% |
-| out of lexicon | 4,413 | 97.92% | 96.65% |
+| in lexicon | 11,898 | 98.33% | 96.55% |
+| out of lexicon | 4,413 | 97.92% | 96.60% |
 
-`confidence` is calibrated to 1.03% expected calibration error on the same split.
+`confidence` is calibrated to 1.01% expected calibration error on the same split.
+
+The 140 sentences target two readings RRT train lacks: `era` as the noun *eră*
+("era") and `mai` as the month. On a separate 60-sentence probe, held out from
+training, the model reads the noun `era` right in 20 of 20 sentences and the
+month `mai` in 13 of 15 (the model before them: 12 of 20 and 6 of 15). Its
+figures on RRT test move by 0.05 points or less.
 
 Two honest caveats:
 
@@ -331,6 +340,12 @@ Worth knowing before you build on it:
   the cut are still returned — so your token count matches your input — but with
   `upos: "X"` and **no `source` key**, because nothing analysed them. Send
   shorter sentences if you hit this.
+- **Rare readings of common words can still lose to the frequent one.** In
+  *"Mi-a făcut un dar frumos"* ("I was given a lovely gift") `dar` comes back as
+  the conjunction "but", and in *"Magazinul este închis luni"* ("the shop is
+  closed on Monday") `luni` as *lună*, "months". Targeted training sentences
+  fixed this for `era` the noun and the month `mai` in context, measured on a
+  60-sentence held-out probe (see Accuracy); other words are not yet covered.
 - **Standard Romanian only.** Dialectal and heavily informal text is outside
   what the training data covers.
 - **20,000 character limit** per request; longer text returns **413**.
@@ -351,5 +366,6 @@ Worth knowing before you build on it:
 ## Attribution
 
 Built on openly licensed resources — the MULTEXT-East Romanian lexicon and the
-UD Romanian RRT treebank, both CC BY-SA 4.0, and Romanian BERT. Full citations
-in [ATTRIBUTION.md](https://api.lexicro.com/attribution).
+UD Romanian RRT treebank, both CC BY-SA 4.0, and Romanian BERT — plus 140
+training sentences written by LexicRo, also CC BY-SA 4.0. Full citations in
+[ATTRIBUTION.md](https://api.lexicro.com/attribution).
