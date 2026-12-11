@@ -22,7 +22,10 @@ request are resolved directly from this lexicon.
   (since engine 0.4.2): the `niciun`/`nicio`/`niciunul` paradigm in current
   one-word spelling, the noun `parcare`, and `site` as "website", with the two
   readings of the form `site` as `sită` ("sieve") removed. The lexicon file
-  itself is unmodified.
+  itself is unmodified. The corrections are an adaptation of the lexicon and
+  are licensed, like it, under
+  [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); they ship in
+  the engine as `lexicon_supplement.tsv`.
 
 > Erjavec, Tomaž et al. *MULTEXT-East free lexicons 4.0*, Slovenian language
 > resource repository CLARIN.SI, 2010. http://hdl.handle.net/11356/1041
