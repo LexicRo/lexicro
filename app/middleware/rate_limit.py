@@ -1,5 +1,6 @@
+import logging
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import Request, HTTPException
 from sqlalchemy import text
@@ -8,6 +9,8 @@ from app.database import AsyncSessionLocal
 from app.keys import hash_key, looks_like_key
 
 ANONYMOUS_LIMIT = 10
+
+logger = logging.getLogger("lexicro.quota")
 
 # Trust proxy headers only when the app is actually behind a reverse proxy.
 # If this is on and the app is ever exposed directly, a caller can forge
@@ -43,7 +46,7 @@ def client_ip(request: Request) -> str:
     return request.client.host
 
 
-async def consume_quota(db, tracker: str, daily_limit: int) -> bool:
+async def consume_quota(db, tracker: str, daily_limit: int, day: date | None = None) -> bool:
     """Take one request from `tracker`'s quota for today (UTC). False if none is left.
 
     One statement, so it is atomic (OQ-002, migration 004): concurrent requests
@@ -58,6 +61,8 @@ async def consume_quota(db, tracker: str, daily_limit: int) -> bool:
     if daily_limit <= 0:
         # The INSERT branch would otherwise admit the first request of the day.
         return False
+    if day is None:
+        day = datetime.now(timezone.utc).date()
     result = await db.execute(
         text(
             "INSERT INTO usage_daily (tracker, day, count) VALUES (:tracker, :day, 1) "
@@ -67,11 +72,62 @@ async def consume_quota(db, tracker: str, daily_limit: int) -> bool:
         ),
         {
             "tracker": tracker,
-            "day": datetime.now(timezone.utc).date(),
+            "day": day,
             "limit": daily_limit,
         },
     )
     return result.first() is not None
+
+
+async def refund_quota(tracker: str, day: date) -> None:
+    """Give one request back to `tracker`'s quota for `day`. Never below zero.
+
+    `day` is the day the request was charged to, not today: a request that
+    started at 23:59:59 UTC and failed after midnight refunds yesterday's
+    counter, which is the one it used.
+    """
+    async with AsyncSessionLocal() as db:
+        await db.execute(
+            text(
+                "UPDATE usage_daily SET count = count - 1 "
+                "WHERE tracker = :tracker AND day = :day AND count > 0"
+            ),
+            {"tracker": tracker, "day": day},
+        )
+        await db.commit()
+
+
+async def refund_on_server_error(request: Request, call_next):
+    """HTTP middleware: a request the SERVER failed does not use up quota.
+
+    check_rate_limit records what it charged in request.state.quota; when the
+    response is a 5xx, or the endpoint raised, that charge is given back.
+    Client errors (4xx, including 422 validation) still count: otherwise a
+    caller could hammer the API with malformed requests for free.
+
+    The request stays in request_log either way -- that is a record of what
+    was asked, not of what was billed.
+    """
+    try:
+        response = await call_next(request)
+    except Exception:
+        await _refund_charge(request)
+        raise
+    if response.status_code >= 500:
+        await _refund_charge(request)
+    return response
+
+
+async def _refund_charge(request: Request) -> None:
+    charge = getattr(request.state, "quota", None)
+    if charge is None:
+        return  # no quota was taken: a public route, a 401, a 429
+    try:
+        await refund_quota(*charge)
+    except Exception:
+        # A failed refund costs the caller one request. Masking the original
+        # failure with this one would cost far more to diagnose.
+        logger.exception("quota refund failed for %s", charge[0])
 
 
 async def check_rate_limit(request: Request):
@@ -133,7 +189,8 @@ async def check_rate_limit(request: Request):
             key_hash = None
             tracker = f"ip:{ip_address}"
 
-        if not await consume_quota(db, tracker, daily_limit):
+        day = datetime.now(timezone.utc).date()
+        if not await consume_quota(db, tracker, daily_limit, day):
             if api_key:
                 detail = (
                     f"Daily rate limit exceeded for {key_prefix} "
@@ -164,3 +221,6 @@ async def check_rate_limit(request: Request):
             )
 
         await db.commit()
+        # Set only after the charge is committed: refund_on_server_error must
+        # never give back a request that was not taken.
+        request.state.quota = (tracker, day)

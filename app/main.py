@@ -1,7 +1,7 @@
 from fastapi import FastAPI, Depends
 from fastapi.security import APIKeyHeader
 from fastapi.responses import JSONResponse
-from app.middleware.rate_limit import check_rate_limit
+from app.middleware.rate_limit import check_rate_limit, refund_on_server_error
 from app.routers import conjugate, lookup, inflect, difficulty, analyze, docs
 from app.routers.keys import router as keys_router   # match your actual path/name
 from app import __version__
@@ -138,6 +138,9 @@ app = FastAPI(
 )
 
 dependencies = [Depends(api_key_header), Depends(check_rate_limit)]
+
+# A request the server fails (5xx) gives its quota back; 4xx still counts.
+app.middleware("http")(refund_on_server_error)
 
 app.include_router(conjugate.router, dependencies=dependencies)
 # Disabled 2026-08-17: /lookup, /inflect and /difficulty proxy dexonline.ro,

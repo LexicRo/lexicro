@@ -17,17 +17,24 @@ from datetime import date, timedelta, datetime, timezone
 from pathlib import Path
 
 import asyncpg
+import httpx
 import pytest
 import pytest_asyncio
 from dotenv import load_dotenv
-from fastapi import HTTPException
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 from starlette.requests import Request
 
 from app.keys import generate_key
 from app.middleware import rate_limit
-from app.middleware.rate_limit import ANONYMOUS_LIMIT, check_rate_limit
+from app.middleware.rate_limit import (
+    ANONYMOUS_LIMIT,
+    check_rate_limit,
+    refund_on_server_error,
+    refund_quota,
+)
 
 load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -240,6 +247,97 @@ async def test_a_used_key_records_last_used(db):
         "SELECT last_used_at IS NOT NULL FROM api_keys WHERE key_hash = $1",
         key.key_hash,
     )
+
+
+# ----------------------------------------------------------------- refunds
+#
+# A request the server fails (5xx, or an unhandled exception) gives its quota
+# back: the caller did nothing wrong. A client error (4xx) still counts, or a
+# caller could probe or hammer the API with malformed requests for free.
+
+
+def _refund_app() -> FastAPI:
+    """The real limiter and the real refund middleware, around stub routes."""
+    app = FastAPI()
+    app.middleware("http")(refund_on_server_error)
+    deps = [Depends(check_rate_limit)]
+
+    @app.post("/ok", dependencies=deps)
+    async def ok():
+        return {"ok": True}
+
+    @app.post("/crash", dependencies=deps)
+    async def crash():
+        raise RuntimeError("engine fell over")
+
+    @app.post("/unavailable", dependencies=deps)
+    async def unavailable():
+        return JSONResponse(status_code=503, content={"detail": "down"})
+
+    @app.post("/bad", dependencies=deps)
+    async def bad():
+        raise HTTPException(status_code=400, detail="bad input")
+
+    return app
+
+
+async def _post(app: FastAPI, path: str, api_key: str | None = None) -> int:
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    headers = {"X-Real-IP": "203.0.113.7"}
+    if api_key is not None:
+        headers["X-API-Key"] = api_key
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return (await client.post(path, headers=headers)).status_code
+
+
+@pytest.mark.asyncio
+async def test_an_unhandled_exception_gives_the_request_back(db):
+    key = await db.add_key()
+    assert await _post(_refund_app(), "/crash", key.secret) == 500
+    assert await db.usage(f"key:{key.key_hash}") == 0
+
+
+@pytest.mark.asyncio
+async def test_a_5xx_response_gives_the_request_back(db):
+    key = await db.add_key()
+    assert await _post(_refund_app(), "/unavailable", key.secret) == 503
+    assert await db.usage(f"key:{key.key_hash}") == 0
+
+
+@pytest.mark.asyncio
+async def test_successes_and_client_errors_still_count(db):
+    key = await db.add_key()
+    app = _refund_app()
+    assert await _post(app, "/ok", key.secret) == 200
+    assert await _post(app, "/bad", key.secret) == 400
+    assert await db.usage(f"key:{key.key_hash}") == 2
+
+
+@pytest.mark.asyncio
+async def test_a_refund_frees_the_last_request_of_the_day(db):
+    key = await db.add_key(daily_limit=1)
+    app = _refund_app()
+    assert await _post(app, "/crash", key.secret) == 500
+    assert await _post(app, "/ok", key.secret) == 200
+    assert await _post(app, "/ok", key.secret) == 429
+
+
+@pytest.mark.asyncio
+async def test_anonymous_requests_are_refunded_too(db):
+    assert await _post(_refund_app(), "/crash") == 500
+    assert await db.usage("ip:203.0.113.7") == 0
+
+
+@pytest.mark.asyncio
+async def test_a_refund_never_takes_a_counter_below_zero(db):
+    await refund_quota("key:nobody", _today())  # no row at all
+    await db.conn.execute(
+        "INSERT INTO usage_daily (tracker, day, count) VALUES ('ip:198.51.100.9', $1, 0)",
+        _today(),
+    )
+    await refund_quota("ip:198.51.100.9", _today())
+    assert await db.usage("ip:198.51.100.9") == 0
+    assert await db.usage("key:nobody") is None
 
 
 # ---------------------------------------------------------- authentication
