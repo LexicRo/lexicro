@@ -30,6 +30,9 @@ ROUTES = [
     ("/guide", "guide"),
     ("/guide/conjugate", "guide/conjugate"),
     ("/attribution", "attribution"),
+    ("/terms", "terms"),
+    ("/privacy", "privacy"),
+    ("/refunds", "refunds"),
 ]
 
 
@@ -107,3 +110,43 @@ def test_metadata_is_attribute_escaped(pages, route, key):
             assert value not in head, (
                 f"{route} emits unescaped metadata: {value!r}"
             )
+
+
+# ------------------------------------------------------------- legal pages
+#
+# /terms, /privacy and /refunds are public commitments. They are generated from
+# private drafts, so what is pinned here is that nothing private or unfinished
+# reaches them, and that every page links to them.
+
+LEGAL = ["terms", "privacy", "refunds"]
+OPERATOR = "Abolins Peter Andrew Persoană Fizică Autorizată"
+
+
+@pytest.mark.parametrize("key", LEGAL)
+def test_legal_page_carries_no_draft_material(pages, key):
+    body = pages[key].split("<body>", 1)[1]
+    for marker in ("DRAFT", "README", "[to confirm", "[ADD WHEN", "[UNTIL", "ADR-"):
+        assert marker not in body, f"/{key} still contains {marker!r}"
+
+
+@pytest.mark.parametrize("key", LEGAL)
+def test_legal_page_is_dated(pages, key):
+    assert "Last updated:</strong> 20" in pages[key], f"/{key} has no publication date"
+
+
+@pytest.mark.parametrize("key", ["terms", "privacy"])
+def test_legal_page_names_the_operator(pages, key):
+    # Law 365/2002: the operator's identity must be on the page.
+    assert OPERATOR in pages[key]
+
+
+def test_terms_does_not_name_a_payment_provider_before_one_has_agreed(pages):
+    for name in ("Stripe", "Paddle", "Link, LLC", "LemonSqueezy"):
+        assert name not in pages["terms"]
+        assert name not in pages["refunds"]
+
+
+@pytest.mark.parametrize("route,key", ROUTES)
+def test_every_page_links_the_legal_pages(pages, route, key):
+    for target in ("/terms", "/privacy", "/refunds"):
+        assert f'href="{target}"' in pages[key], f"{route} does not link {target}"

@@ -10,6 +10,9 @@ Routes:
     /guide             -> the /analyze guide      (docs/analyze.md)
     /guide/conjugate   -> the /conjugate guide     (docs/conjugate.md)
     /attribution       -> licensing and credits    (ATTRIBUTION.md)
+    /terms             -> Terms of Service         (docs/legal/terms.md)
+    /privacy           -> Privacy Policy           (docs/legal/privacy.md)
+    /refunds           -> Refund Policy            (docs/legal/refunds.md)
 
 Deliberately NOT under /docs, which FastAPI uses for the interactive Swagger UI.
 Two different things: /docs is the API explorer, /guide is prose.
@@ -64,6 +67,26 @@ PAGES = {
         "LexicRo — Attribution",
         "Licences and credits for the data, models and libraries behind LexicRo.",
     ),
+    # The legal pages are generated from private drafts in lexicro-docs
+    # (docs/legal/); edit the draft, regenerate, then commit here.
+    "terms": (
+        ROOT / "docs" / "legal" / "terms.md",
+        "LexicRo — Terms of Service",
+        "The terms for using the LexicRo API, demo and website: plans, "
+        "allowances, the output's CC BY-SA 4.0 licence, and liability.",
+    ),
+    "privacy": (
+        ROOT / "docs" / "legal" / "privacy.md",
+        "LexicRo — Privacy Policy",
+        "What LexicRo records about you, why, and for how long. The text you "
+        "send for analysis is not stored.",
+    ),
+    "refunds": (
+        ROOT / "docs" / "legal" / "refunds.md",
+        "LexicRo — Refund Policy",
+        "Cancelling a LexicRo subscription, the EU 14-day right of withdrawal, "
+        "and refunds when something goes wrong.",
+    ),
 }
 
 # Minimal, readable, no external requests. A docs page that pulls in a CDN
@@ -116,6 +139,14 @@ NAV = (
     "</div>"
 )
 
+FOOTER = (
+    '<hr><div class="nav">'
+    '<a href="/terms">Terms</a>'
+    '<a href="/privacy">Privacy</a>'
+    '<a href="/refunds">Refunds</a>'
+    "</div>"
+)
+
 
 def _meta(title: str, description: str, route: str) -> str:
     """The head metadata a link preview is built from.
@@ -153,7 +184,7 @@ def _render(path: Path, title: str, description: str, route: str) -> str:
         f"<title>{html_lib.escape(title)}</title>"
         f"{_meta(title, description, route)}"
         f"<style>{STYLE}</style></head>"
-        f"<body>{NAV}{html}</body></html>"
+        f"<body>{NAV}{html}{FOOTER}</body></html>"
     )
 
 
@@ -176,3 +207,18 @@ def guide_conjugate() -> str:
 @router.get("/attribution", response_class=HTMLResponse)
 def attribution() -> str:
     return _page("attribution")
+
+
+@router.get("/terms", response_class=HTMLResponse)
+def terms() -> str:
+    return _page("terms")
+
+
+@router.get("/privacy", response_class=HTMLResponse)
+def privacy() -> str:
+    return _page("privacy")
+
+
+@router.get("/refunds", response_class=HTMLResponse)
+def refunds() -> str:
+    return _page("refunds")
