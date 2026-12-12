@@ -30,6 +30,9 @@ def client():
     request_log write) must remove this override -- e.g. via
     `app.dependency_overrides.pop(check_rate_limit, None)` in its own setup,
     or by not depending on this fixture -- rather than relying on it.
+    tests/test_rate_limit.py does the latter: it calls check_rate_limit
+    directly against a throwaway schema, and covers the quota, the 401s and
+    the 429s there.
     """
     app.dependency_overrides[check_rate_limit] = lambda: None
     with TestClient(app) as c:

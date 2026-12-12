@@ -43,6 +43,37 @@ def client_ip(request: Request) -> str:
     return request.client.host
 
 
+async def consume_quota(db, tracker: str, daily_limit: int) -> bool:
+    """Take one request from `tracker`'s quota for today (UTC). False if none is left.
+
+    One statement, so it is atomic (OQ-002, migration 004): concurrent requests
+    for the same tracker queue on the row lock, and each re-evaluates the WHERE
+    against the committed count, so the limit cannot be crossed. The row lock is
+    held until the caller commits, which serialises one caller's requests for
+    the length of that transaction -- a few milliseconds, never across callers.
+
+    A refused request leaves the count unchanged: the WHERE blocks the update,
+    and RETURNING then yields no row.
+    """
+    if daily_limit <= 0:
+        # The INSERT branch would otherwise admit the first request of the day.
+        return False
+    result = await db.execute(
+        text(
+            "INSERT INTO usage_daily (tracker, day, count) VALUES (:tracker, :day, 1) "
+            "ON CONFLICT (tracker, day) DO UPDATE SET count = usage_daily.count + 1 "
+            "WHERE usage_daily.count < :limit "
+            "RETURNING count"
+        ),
+        {
+            "tracker": tracker,
+            "day": datetime.now(timezone.utc).date(),
+            "limit": daily_limit,
+        },
+    )
+    return result.first() is not None
+
+
 async def check_rate_limit(request: Request):
     """
     Check API key and rate limit for each request.
@@ -96,32 +127,13 @@ async def check_rate_limit(request: Request):
                 )
 
             daily_limit = row.daily_limit
-            count_sql = (
-                "SELECT COUNT(*) FROM request_log "
-                "WHERE key_hash = :tracker AND requested_at >= :today"
-            )
-            tracker = key_hash
+            tracker = f"key:{key_hash}"
         else:
             daily_limit = ANONYMOUS_LIMIT
             key_hash = None
-            count_sql = (
-                "SELECT COUNT(*) FROM request_log "
-                "WHERE ip_address = :tracker AND requested_at >= :today"
-            )
-            tracker = ip_address
+            tracker = f"ip:{ip_address}"
 
-        # Count today's requests.
-        # Not atomic with the insert below: two concurrent requests at the limit
-        # can both pass. Acceptable at current volume -- the fix is an atomic
-        # counter (Redis INCR, or a SELECT ... FOR UPDATE on a counters table),
-        # which is worth doing when traffic justifies it, not before.
-        today = datetime.now(timezone.utc).date()
-        count_result = await db.execute(
-            text(count_sql), {"tracker": tracker, "today": today}
-        )
-        count = count_result.scalar()
-
-        if count >= daily_limit:
+        if not await consume_quota(db, tracker, daily_limit):
             if api_key:
                 detail = (
                     f"Daily rate limit exceeded for {key_prefix} "
