@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Issue, list, revoke and re-limit API keys.
+"""Issue, list, revoke and re-limit API keys, and erase a person's data.
 
 Run it inside the api container so it picks up DATABASE_URL:
 
@@ -10,6 +10,8 @@ Run it inside the api container so it picks up DATABASE_URL:
     docker compose exec api python scripts/manage_keys.py revoke --prefix lxr_kJ8mN2pQ
     docker compose exec api python scripts/manage_keys.py set-limit \
         --prefix lxr_kJ8mN2pQ --limit 5000
+    docker compose exec api python scripts/manage_keys.py delete \
+        --email someone@example.com          # dry run; add --yes to delete
 
 Manual issuance is deliberate for now. It is a real signup path, it takes an
 hour rather than a week, and it puts you in direct contact with the first
@@ -121,6 +123,74 @@ async def revoke(args) -> None:
           if n else f"no active key with prefix {args.prefix}")
 
 
+async def erase_subject(conn, email: str, apply: bool) -> dict[str, int]:
+    """Count -- and if `apply`, delete -- everything held about one person.
+
+    That is: their keys (matched on email, case-insensitively), every request
+    and daily count recorded against those keys, and their key-request rows.
+    One transaction, so a failure part-way deletes nothing.
+
+    What this cannot reach: requests they made WITHOUT a key, which are
+    recorded against an IP address and not linked to any email (deleted at
+    90 days regardless), and the nightly backups, which age out in 14 days.
+    The privacy policy says both.
+    """
+    async with conn.transaction():
+        hashes = [
+            r["key_hash"]
+            for r in await conn.fetch(
+                "SELECT key_hash FROM api_keys WHERE lower(email) = lower($1)", email
+            )
+        ]
+        trackers = [f"key:{h}" for h in hashes]
+        counts = {
+            "api_keys": len(hashes),
+            "request_log": await conn.fetchval(
+                "SELECT COUNT(*) FROM request_log WHERE key_hash = ANY($1::varchar[])",
+                hashes,
+            ),
+            "usage_daily": await conn.fetchval(
+                "SELECT COUNT(*) FROM usage_daily WHERE tracker = ANY($1::varchar[])",
+                trackers,
+            ),
+            "key_requests": await conn.fetchval(
+                "SELECT COUNT(*) FROM key_requests WHERE lower(email) = lower($1)", email
+            ),
+        }
+        if apply:
+            await conn.execute(
+                "DELETE FROM usage_daily WHERE tracker = ANY($1::varchar[])", trackers
+            )
+            await conn.execute(
+                "DELETE FROM request_log WHERE key_hash = ANY($1::varchar[])", hashes
+            )
+            await conn.execute(
+                "DELETE FROM api_keys WHERE lower(email) = lower($1)", email
+            )
+            await conn.execute(
+                "DELETE FROM key_requests WHERE lower(email) = lower($1)", email
+            )
+    return counts
+
+
+async def delete(args) -> None:
+    conn = await asyncpg.connect(dsn())
+    try:
+        counts = await erase_subject(conn, args.email, apply=args.yes)
+    finally:
+        await conn.close()
+
+    summary = ", ".join(f"{table}: {n}" for table, n in counts.items())
+    if not any(counts.values()):
+        print(f"nothing held for {args.email}")
+    elif args.yes:
+        print(f"deleted for {args.email} -- {summary}")
+        print("Backups still hold it until they age out (14 days).")
+    else:
+        print(f"would delete for {args.email} -- {summary}")
+        print("Nothing deleted. Re-run with --yes to delete; it cannot be undone.")
+
+
 def _validate_limit(value: int) -> int:
     """A zero or negative limit bricks a key without recording that anyone
     meant to. Revoking is a separate, auditable operation -- `revoke` sets
@@ -178,6 +248,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--prefix", required=True)
     p.add_argument("--limit", type=int, required=True)
     p.set_defaults(fn=set_limit)
+
+    p = sub.add_parser(
+        "delete",
+        help="erase everything held about one email (a deletion request); "
+             "a dry run unless --yes",
+    )
+    p.add_argument("--email", required=True)
+    p.add_argument("--yes", action="store_true", help="actually delete")
+    p.set_defaults(fn=delete)
 
     return ap
 
