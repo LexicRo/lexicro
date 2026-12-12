@@ -1,0 +1,315 @@
+"""The quota is enforced atomically, against a real Postgres (OQ-002).
+
+These tests drive the real check_rate_limit -- the suite-wide stub in
+conftest.py only applies to the shared `client` fixture, which nothing here
+uses. Each test gets its own throwaway schema in the DATABASE_URL database,
+holding just the tables the limiter touches plus migration 004 applied from
+the real file, and drops it afterwards. Nothing touches the dev data.
+
+Skipped, not failed, when no database is reachable: the rest of the suite
+does not need one, and neither should a checkout without Postgres.
+"""
+
+import asyncio
+import os
+import uuid
+from datetime import date, timedelta, datetime, timezone
+from pathlib import Path
+
+import asyncpg
+import pytest
+import pytest_asyncio
+from dotenv import load_dotenv
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.orm import sessionmaker
+from starlette.requests import Request
+
+from app.keys import generate_key
+from app.middleware import rate_limit
+from app.middleware.rate_limit import ANONYMOUS_LIMIT, check_rate_limit
+
+load_dotenv()
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+MIGRATION_004 = (
+    Path(__file__).resolve().parent.parent / "migrations" / "004_usage_daily.sql"
+)
+
+# The pre-004 shape of the two tables the limiter reads and writes, as
+# migrations 001 and 002 leave them (columns the limiter does not use omitted).
+BASE_SCHEMA = """
+CREATE TABLE api_keys (
+    id           SERIAL PRIMARY KEY,
+    key_hash     VARCHAR(64) UNIQUE NOT NULL,
+    key_prefix   VARCHAR(16),
+    daily_limit  INTEGER DEFAULT 1000,
+    active       BOOLEAN DEFAULT TRUE,
+    last_used_at TIMESTAMPTZ,
+    revoked_at   TIMESTAMPTZ
+);
+CREATE TABLE request_log (
+    id           SERIAL PRIMARY KEY,
+    key_hash     VARCHAR(64),
+    ip_address   VARCHAR(45),
+    endpoint     VARCHAR(100),
+    requested_at TIMESTAMPTZ DEFAULT NOW()
+);
+"""
+
+
+def _plain_dsn() -> str:
+    return DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+
+def _today() -> date:
+    return datetime.now(timezone.utc).date()
+
+
+class Scratch:
+    """A schema of its own, plus helpers to seed and inspect it."""
+
+    def __init__(self, conn: asyncpg.Connection, schema: str):
+        self.conn = conn
+        self.schema = schema
+
+    async def add_key(self, daily_limit=1000, active=True, revoked=False):
+        key = generate_key()
+        await self.conn.execute(
+            "INSERT INTO api_keys (key_hash, key_prefix, daily_limit, active, revoked_at) "
+            "VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN NOW() END)",
+            key.key_hash, key.key_prefix, daily_limit, active, revoked,
+        )
+        return key
+
+    async def usage(self, tracker: str, day: date | None = None) -> int | None:
+        return await self.conn.fetchval(
+            "SELECT count FROM usage_daily WHERE tracker = $1 AND day = $2",
+            tracker, day or _today(),
+        )
+
+    async def logged(self) -> int:
+        return await self.conn.fetchval("SELECT COUNT(*) FROM request_log")
+
+
+async def _open_scratch(apply_004: bool):
+    if not DATABASE_URL:
+        pytest.skip("DATABASE_URL not set")
+    try:
+        conn = await asyncpg.connect(_plain_dsn(), timeout=3)
+    except Exception as exc:  # noqa: BLE001 -- any failure means "no database here"
+        pytest.skip(f"no database reachable: {exc}")
+    schema = f"test_quota_{uuid.uuid4().hex[:12]}"
+    await conn.execute(f"CREATE SCHEMA {schema}")
+    await conn.execute(f"SET search_path TO {schema}")
+    await conn.execute(BASE_SCHEMA)
+    if apply_004:
+        await conn.execute(MIGRATION_004.read_text(encoding="utf-8"))
+    return conn, schema
+
+
+async def _close_scratch(conn, schema):
+    await conn.execute(f"DROP SCHEMA {schema} CASCADE")
+    await conn.close()
+
+
+@pytest_asyncio.fixture
+async def db(monkeypatch):
+    conn, schema = await _open_scratch(apply_004=True)
+    # The limiter opens its own sessions through rate_limit.AsyncSessionLocal;
+    # point that at an engine pinned to the scratch schema, and created on
+    # this test's event loop.
+    engine = create_async_engine(
+        DATABASE_URL,
+        connect_args={"server_settings": {"search_path": schema}},
+    )
+    monkeypatch.setattr(
+        rate_limit,
+        "AsyncSessionLocal",
+        sessionmaker(engine, class_=AsyncSession, expire_on_commit=False),
+    )
+    try:
+        yield Scratch(conn, schema)
+    finally:
+        await engine.dispose()
+        await _close_scratch(conn, schema)
+
+
+def _request(api_key: str | None = None, ip: str = "203.0.113.7") -> Request:
+    headers = [(b"x-real-ip", ip.encode())]
+    if api_key is not None:
+        headers.append((b"x-api-key", api_key.encode()))
+    return Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/analyze",
+            "query_string": b"",
+            "headers": headers,
+            "client": ("172.18.0.1", 40000),
+        }
+    )
+
+
+async def _status(request: Request) -> int:
+    try:
+        await check_rate_limit(request)
+    except HTTPException as exc:
+        return exc.status_code
+    return 200
+
+
+# ------------------------------------------------------------------ quotas
+
+
+@pytest.mark.asyncio
+async def test_anonymous_quota_allows_the_limit_then_refuses(db):
+    results = [await _status(_request()) for _ in range(ANONYMOUS_LIMIT + 2)]
+
+    assert results == [200] * ANONYMOUS_LIMIT + [429, 429]
+    assert await db.usage("ip:203.0.113.7") == ANONYMOUS_LIMIT
+    assert await db.logged() == ANONYMOUS_LIMIT  # refused requests are not logged
+
+
+@pytest.mark.asyncio
+async def test_keyed_quota_refuses_with_a_429_naming_the_key_prefix(db):
+    key = await db.add_key(daily_limit=3)
+    for _ in range(3):
+        await check_rate_limit(_request(key.secret))
+
+    with pytest.raises(HTTPException) as exc:
+        await check_rate_limit(_request(key.secret))
+
+    assert exc.value.status_code == 429
+    assert key.key_prefix in exc.value.detail
+    assert "3 requests/day" in exc.value.detail
+    assert await db.usage(f"key:{key.key_hash}") == 3  # refusals don't count
+
+
+@pytest.mark.asyncio
+async def test_concurrent_requests_at_the_limit_never_exceed_it(db):
+    """The defect OQ-002 found: count-then-insert let concurrent requests
+    that all read `limit - 1` pass together. 20 at once against a limit of 5
+    must admit exactly 5."""
+    key = await db.add_key(daily_limit=5)
+
+    results = await asyncio.gather(
+        *(_status(_request(key.secret)) for _ in range(20))
+    )
+
+    assert sorted(results) == [200] * 5 + [429] * 15
+    assert await db.usage(f"key:{key.key_hash}") == 5
+    assert await db.logged() == 5
+
+
+@pytest.mark.asyncio
+async def test_a_zero_limit_refuses_the_first_request(db):
+    key = await db.add_key(daily_limit=0)
+
+    assert await _status(_request(key.secret)) == 429
+    assert await db.usage(f"key:{key.key_hash}") is None
+
+
+@pytest.mark.asyncio
+async def test_key_and_ip_quotas_are_separate(db):
+    key = await db.add_key(daily_limit=2)
+    for _ in range(ANONYMOUS_LIMIT):
+        await check_rate_limit(_request())  # same IP, no key: uses up the IP quota
+
+    assert await _status(_request()) == 429
+    assert await _status(_request(key.secret)) == 200
+
+
+@pytest.mark.asyncio
+async def test_yesterdays_usage_does_not_count_today(db):
+    key = await db.add_key(daily_limit=2)
+    await db.conn.execute(
+        "INSERT INTO usage_daily (tracker, day, count) VALUES ($1, $2, 2)",
+        f"key:{key.key_hash}", _today() - timedelta(days=1),
+    )
+
+    assert await _status(_request(key.secret)) == 200
+    assert await db.usage(f"key:{key.key_hash}") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_used_key_records_last_used(db):
+    key = await db.add_key()
+    await check_rate_limit(_request(key.secret))
+
+    assert await db.conn.fetchval(
+        "SELECT last_used_at IS NOT NULL FROM api_keys WHERE key_hash = $1",
+        key.key_hash,
+    )
+
+
+# ---------------------------------------------------------- authentication
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_key_is_401_and_consumes_nothing(db):
+    unknown = generate_key()
+
+    with pytest.raises(HTTPException) as exc:
+        await check_rate_limit(_request(unknown.secret))
+
+    assert exc.value.status_code == 401
+    assert unknown.key_prefix not in exc.value.detail  # never echo an unrecognised key
+    assert await db.conn.fetchval("SELECT COUNT(*) FROM usage_daily") == 0
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_key_is_401(db):
+    assert await _status(_request("not-a-key")) == 401
+
+
+@pytest.mark.asyncio
+async def test_a_revoked_key_is_401_naming_it(db):
+    key = await db.add_key(revoked=True)
+
+    with pytest.raises(HTTPException) as exc:
+        await check_rate_limit(_request(key.secret))
+
+    assert exc.value.status_code == 401
+    assert "revoked" in exc.value.detail
+    assert key.key_prefix in exc.value.detail
+
+
+@pytest.mark.asyncio
+async def test_an_inactive_key_is_401_naming_it(db):
+    key = await db.add_key(active=False)
+
+    with pytest.raises(HTTPException) as exc:
+        await check_rate_limit(_request(key.secret))
+
+    assert exc.value.status_code == 401
+    assert "inactive" in exc.value.detail
+    assert await db.usage(f"key:{key.key_hash}") is None
+
+
+# --------------------------------------------------------------- migration
+
+
+@pytest.mark.asyncio
+async def test_migration_004_carries_todays_usage_over():
+    """Deploying mid-day must not hand every caller a fresh quota: 004 seeds
+    today's counters from request_log. Earlier days are not carried over."""
+    conn, schema = await _open_scratch(apply_004=False)
+    try:
+        key = generate_key()
+        await conn.execute(
+            "INSERT INTO request_log (key_hash, ip_address, endpoint, requested_at) VALUES "
+            "($1, '198.51.100.1', '/analyze', NOW()), "
+            "($1, '198.51.100.1', '/analyze', NOW()), "
+            "(NULL, '198.51.100.2', '/analyze', NOW()), "
+            "(NULL, '198.51.100.2', '/analyze', NOW() - INTERVAL '2 days')",
+            key.key_hash,
+        )
+        await conn.execute(MIGRATION_004.read_text(encoding="utf-8"))
+
+        rows = dict(
+            await conn.fetch("SELECT tracker, count FROM usage_daily WHERE day = $1", _today())
+        )
+        assert rows == {f"key:{key.key_hash}": 2, "ip:198.51.100.2": 1}
+        assert await conn.fetchval("SELECT COUNT(*) FROM usage_daily") == 2
+    finally:
+        await _close_scratch(conn, schema)

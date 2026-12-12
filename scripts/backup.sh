@@ -115,12 +115,20 @@ REMAINING="$(find "$BACKUP_DIR" -name 'lexicro-*.sql.gz' | wc -l)"
 log "${REMAINING} backup(s) on disk, $(du -sh "$BACKUP_DIR" | cut -f1) total"
 
 # --- request_log retention --------------------------------------------------
-# The table grows monotonically and is only read for rate limiting, which cares
-# about today. Without this it is unbounded.
+# The table grows monotonically and is an audit log: since migration 004 the
+# rate limiter counts in usage_daily instead. Without this it is unbounded.
 PRUNED="$(docker compose exec -T "$DB_SERVICE" psql -U "$DB_USER" -d "$DB_NAME" -tAc \
     "DELETE FROM request_log WHERE requested_at < NOW() - INTERVAL '${LOG_RETENTION_DAYS} days';" \
     2>/dev/null | tr -dc '0-9' || true)"
 log "request_log: pruned ${PRUNED:-0} row(s) older than ${LOG_RETENTION_DAYS} days"
+
+# usage_daily (migration 004) holds the per-day quota counters. Its anonymous
+# rows name an IP address, so they get the same retention as request_log. The
+# limiter only ever reads today's row.
+PRUNED="$(docker compose exec -T "$DB_SERVICE" psql -U "$DB_USER" -d "$DB_NAME" -tAc \
+    "DELETE FROM usage_daily WHERE day < CURRENT_DATE - ${LOG_RETENTION_DAYS};" \
+    2>/dev/null | tr -dc '0-9' || true)"
+log "usage_daily: pruned ${PRUNED:-0} row(s) older than ${LOG_RETENTION_DAYS} days"
 
 # --- optional dead-man's switch ---------------------------------------------
 # If BACKUP_HEALTHCHECK_URL is set, ping it on success. If the backup stops
