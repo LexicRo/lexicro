@@ -354,15 +354,13 @@ h2{
     <span class="tag">Romanian</span>
     <span class="tag">API</span>
     <span class="tag">Open Source</span>
-    <span class="tag">B1+ tools</span>
-    <span class="tag">EdTech</span>
   </div>
 
   <!-- PHASE 1 LIVE STATUS BLOCK -->
    <div class="live-block">
     <div class="live-dot"></div>
     <div class="live-content">
-      <div class="live-label">Phase 2 is live</div>
+      <div class="live-label">Live</div>
       <div class="live-text"><strong>The morphological analyser is shipped.</strong> <code>/analyze</code> returns lemma, part of speech and full morphology for every token in context - 98.22% POS accuracy, 96.56% lemma accuracy (UD Romanian test split, gold tokenisation). Conjugation is live too. Free tier: 1,000 requests/day, no credit card.</div>
       <div class="live-text">Measured on the UD Romanian RRT test split with gold tokenisation: the standard Romanian benchmark, comparable to published results. On raw text, tokenised by the API itself, lemma accuracy is 96.35%.</div>
       <div class="live-links">
@@ -378,7 +376,7 @@ h2{
 
   <p>If you've ever tried to do anything programmatic with Romanian text — parse a sentence, get the correct inflected form of a noun, check whether a verb conjugation is right — you've probably hit the same wall.</p>
 
-  <p>There's no clean API for it. Verbecc handles conjugation, but there's nothing for morphology or lemmatisation. This is not good enough for production.</p>
+  <p>There's no hosted API for it. Stanza, UDPipe and spaCy have Romanian models you can install and run yourself, and verbecc handles conjugation, but nothing offers Romanian morphology as a versioned web service you can call from any language.</p>
 
   <div class="callout amber">
     <div class="callout-label">The specific gap</div>
@@ -408,7 +406,7 @@ h2{
   
   </div>
 
-  <p>The core is open source (MIT). It is built on openly licensed Romanian language resources — see <a href="https://api.lexicro.com/attribution">attribution</a> — and licensing terms for the model weights are still being worked out. The hosted API is available now either way, with a generous free tier (1,000 req/day, no credit card).</p>
+  <p>The core is open source (MIT). It is built on openly licensed Romanian language resources — see <a href="https://api.lexicro.com/attribution">attribution</a>. Its output is provided under CC BY-SA 4.0, the same licence as those resources; the <a href="https://api.lexicro.com/terms">terms</a> explain what that means for you. The free tier is generous: 1,000 req/day, no credit card.</p>
 
   <hr class="divider">
 
@@ -423,8 +421,8 @@ h2{
   <p><strong>Infrastructure:</strong> FastAPI, Docker, full OpenAPI spec.</p>
 
   <div class="callout green">
-    <div class="callout-label">Phase 2 — live now</div>
-    The hard part is done. <code>/analyze</code> handles contextual disambiguation, not just
+    <div class="callout-label">Context, not just a dictionary</div>
+    <code>/analyze</code> handles contextual disambiguation, not just
     dictionary lookup — it knows that <em>sare</em> is the noun <strong>sare</strong> ("salt") in
     <em>Pune sare în mâncare</em> and the verb <strong>sări</strong> ("to jump") in
     <em>Pisica sare pe masă</em>. Measured on the UD Romanian RRT test split with gold tokenisation:
@@ -472,7 +470,7 @@ h2{
 
   <div class="callout">
     <div class="callout-label">On the business model</div>
-    Open core, hosted API, freemium tiers. The free tier is real and permanent — not a trial. The commercial tiers will fund continued development. We're pursuing language-technology funding partly because Romanian deserves proper NLP infrastructure regardless of whether the commercial model scales immediately.
+    Open core, hosted API, freemium tiers. The free tier is real and permanent — not a trial. A paid tier for higher volumes is coming soon, and it will fund continued development.
   </div>
 
   <div class="cta-block">
@@ -486,7 +484,7 @@ h2{
   </div>
 
   <div class="post-footer">
-    <span>LexicRo — updated August 2026</span>
+    <span>LexicRo — updated December 2026</span>
     <a href="https://lexicro.com">lexicro.com</a>
     <a href="https://github.com/LexicRo">github.com/LexicRo</a>
     <a href="mailto:contact@lexicro.com">contact@lexicro.com</a>
