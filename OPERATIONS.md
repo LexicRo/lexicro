@@ -475,3 +475,40 @@ migrations. If a migration is destructive (a dropped or renamed column an
 older code path still reads), rolling the image back does not undo the
 danger; you need a new forward migration or a restore from backup, not a
 downgrade.
+
+## lexicro.com
+
+The landing page is `site/index.html` plus `site/fonts/`, served by nginx straight from the
+checkout at `/opt/lexicro/site` ([`ops/nginx/lexicro.com.conf`](ops/nginx/lexicro.com.conf)).
+`deploy.sh`'s `git pull` publishes any change; there is no separate upload. `tests/test_site.py`
+checks that every font the page references is in `site/fonts/`.
+
+**Mail does not move with the website.** `mail.lexicro.com`, MX, SPF/TXT, `send.lexicro.com` and
+the `_domainkey` records stay at the DNS host and point where they point today. Only the
+`lexicro.com` and `www` A records change.
+
+### Cutover (one-off)
+
+1. On the host, after a deploy that includes `site/`:
+   ```bash
+   sudo cp /opt/lexicro/ops/nginx/lexicro.com.conf /etc/nginx/sites-available/lexicro.com
+   sudo ln -s /etc/nginx/sites-available/lexicro.com /etc/nginx/sites-enabled/lexicro.com
+   sudo nginx -t && sudo systemctl reload nginx
+   curl -sI -H "Host: lexicro.com" http://127.0.0.1/ | head -1                  # 200
+   curl -sI -H "Host: lexicro.com" http://127.0.0.1/fonts/OFL.txt | head -1     # 200
+   curl -sI -H "Host: www.lexicro.com" http://127.0.0.1/ | grep -i location     # https://lexicro.com/
+   ```
+2. At the DNS host, set the **A records for `lexicro.com` and `www.lexicro.com`** to the API
+   host's address (the one `api.lexicro.com` resolves to). Change nothing else.
+3. When `nslookup lexicro.com` returns the new address:
+   ```bash
+   sudo certbot --nginx -d lexicro.com -d www.lexicro.com --redirect
+   ```
+4. Check from outside: `https://lexicro.com/` 200, `https://lexicro.com/fonts/OFL.txt` 200,
+   `https://www.lexicro.com/` 301 to `https://lexicro.com/`, `http://lexicro.com/` 301 to https.
+
+**Rollback:** set the two A records back to the previous web host. Keep the old copy of the page
+there for a week after cutover, then remove it. The old hosting stays, because it runs the mail.
+
+Certificate renewal for these names is covered by the same certbot timer as `api.lexicro.com`
+(section 5).

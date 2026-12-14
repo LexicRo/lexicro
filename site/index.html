@@ -3,7 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>LexicRo — Romanian Language Intelligence Infrastructure</title>
+<title>LexicRo — Romanian morphology API</title>
+<meta name="description" content="Lemma, part of speech and features for every Romanian word, in context. Versioned, with provenance on every token. Free tier, no card.">
+<meta property="og:title" content="LexicRo — Romanian morphology API">
+<meta property="og:description" content="Lemma, part of speech and features for every Romanian word, in context. Versioned, with provenance on every token. Free tier, no card.">
+<meta property="og:url" content="https://lexicro.com/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="LexicRo">
+<meta name="twitter:card" content="summary">
 <style>
 /* IBM Plex, self-hosted (SIL Open Font License 1.1, see OFL.txt).
    Latin and Latin Extended subsets from Google Fonts' build. */
@@ -338,154 +345,169 @@ h2{
   .cta-links{flex-direction:column;align-items:stretch}
   .cta-link{text-align:center}
 }
+
+/* Developer page additions */
+pre.code-block{white-space:pre;color:var(--text,inherit)}
+.hero-links{margin:8px 0 24px}
+.hint-line{font-size:14px;color:var(--muted)}
+.post p a,.need-text a{color:var(--accent)}
+.post p a:hover,.need-text a:hover{text-decoration:underline}
+.need-text code{font-size:0.92em}
 </style>
 </head>
 <body>
 <div class="post">
 
   <div class="title-block">
-    <div class="eyebrow">Status: shipping</div>
-    <h1>Building the Romanian NLP API that should already exist</h1>
-    <p class="tagline">LexicRo — open-core Romanian language intelligence infrastructure. Looking for early feedback, collaborators, and anchor users.</p>
+    <div class="eyebrow">Live · versioned · free tier</div>
+    <h1>Romanian morphology, as an API</h1>
+    <p class="tagline">Lemma, part of speech and features for every word, in context. Every answer says which model gave it and where it came from.</p>
   </div>
 
-  <div class="tags">
-    <span class="tag">NLP</span>
-    <span class="tag">Romanian</span>
-    <span class="tag">API</span>
-    <span class="tag">Open Source</span>
-  </div>
-
-  <!-- PHASE 1 LIVE STATUS BLOCK -->
-   <div class="live-block">
-    <div class="live-dot"></div>
-    <div class="live-content">
-      <div class="live-label">Live</div>
-      <div class="live-text"><strong>The morphological analyser is shipped.</strong> <code>/analyze</code> returns lemma, part of speech and full morphology for every token in context - 98.22% POS accuracy, 96.56% lemma accuracy (UD Romanian test split, gold tokenisation). Conjugation is live too. Free tier: 1,000 requests/day, no credit card.</div>
-      <div class="live-text">Measured on the UD Romanian RRT test split with gold tokenisation: the standard Romanian benchmark, comparable to published results. On raw text, tokenised by the API itself, lemma accuracy is 96.35%.</div>
-      <div class="live-links">
-        <a class="live-link live-link-demo" href="https://demo.lexicro.com" target="_blank" rel="noopener">Try the demo →</a>
-        <a class="live-link" href="https://api.lexicro.com/guide" target="_blank" rel="noopener">Documentation →</a>
-        <a class="live-link" href="https://api.lexicro.com/docs" target="_blank" rel="noopener">API explorer →</a>
-        <a class="live-link" href="https://api.lexicro.com/health" target="_blank" rel="noopener">Status →</a>
-      </div>
-    </div>
+  <div class="cta-links hero-links">
+    <a class="cta-link cta-primary" href="#try">Try it now</a>
+    <a class="cta-link cta-secondary" href="https://tally.so/r/GxBBbz" target="_blank" rel="noopener">Get a free key</a>
+    <a class="cta-link cta-secondary" href="https://api.lexicro.com/guide" target="_blank" rel="noopener">Read the guide</a>
   </div>
 
   <hr class="divider">
 
-  <p>If you've ever tried to do anything programmatic with Romanian text — parse a sentence, get the correct inflected form of a noun, check whether a verb conjugation is right — you've probably hit the same wall.</p>
+  <h2 id="try">Try it: no key needed</h2>
 
-  <p>There's no hosted API for it. Stanza, UDPipe and spaCy have Romanian models you can install and run yourself, and verbecc handles conjugation, but nothing offers Romanian morphology as a versioned web service you can call from any language.</p>
+  <p>Paste this into a terminal:</p>
 
-  <div class="callout amber">
-    <div class="callout-label">The specific gap</div>
-    Given an arbitrary Romanian sentence, return for each token its lemma, part of speech, case, number, gender, person and tense. This is what spaCy does for English, French and German in a <code>pip install</code>. LexicRo is that as a hosted, versioned HTTP contract for Romanian: callable without shipping a model, stamping the version it answered with, and telling you per token whether the answer came from a lexicon or a prediction.
-  </div>
+<pre class="code-block">curl -X POST https://api.lexicro.com/analyze \
+  -H "Content-Type: application/json" \
+  -d '{"text":"Pune sare pe cartofi. Copilul sare coarda."}'</pre>
 
-  <p>Romanian NLP tooling lags well behind English. The academic resources are there — DEXonline (313k+ lemmas), RoLEX (330k morphosyntactic entries), the Universal Dependencies Romanian Treebank — they're just not packaged in a way developers can actually use.</p>
+  <p>The same form, <em>sare</em>, is a noun in the first sentence ("salt") and a verb in the second ("jumps", from <em>sări</em>). An excerpt of the response:</p>
 
-  <p>That's what LexicRo is for.</p>
+<pre class="code-block">{
+  <span class="key">"model_version"</span>: <span class="str">"phase2-baseline-0.3+nlp0.6.0"</span>,
+  <span class="key">"sentences"</span>: [
+    { <span class="key">"tokens"</span>: [ …,
+      { <span class="key">"form"</span>: <span class="str">"sare"</span>, <span class="key">"lemma"</span>: <span class="str">"sare"</span>, <span class="key">"upos"</span>: <span class="str">"NOUN"</span>,
+        <span class="key">"source"</span>: <span class="str">"lexicon"</span>, <span class="key">"confidence"</span>: <span class="num">0.99</span>,
+        <span class="key">"candidates"</span>: [ <span class="comment">/* sare NOUN, sări VERB */</span> ] }, … ] },
+    { <span class="key">"tokens"</span>: [ …,
+      { <span class="key">"form"</span>: <span class="str">"sare"</span>, <span class="key">"lemma"</span>: <span class="str">"sări"</span>, <span class="key">"upos"</span>: <span class="str">"VERB"</span>,
+        <span class="key">"feats"</span>: { <span class="key">"Mood"</span>: <span class="str">"Ind"</span>, <span class="key">"Person"</span>: <span class="str">"3"</span>, <span class="key">"Tense"</span>: <span class="str">"Pres"</span>, … },
+        <span class="key">"source"</span>: <span class="str">"lexicon"</span>, <span class="key">"confidence"</span>: <span class="num">0.9804</span> },
+      { <span class="key">"form"</span>: <span class="str">"coarda"</span>, <span class="key">"lemma"</span>: <span class="str">"coardă"</span>, <span class="key">"upos"</span>: <span class="str">"NOUN"</span>, … } ] }
+  ]
+}</pre>
 
-  <hr class="divider">
+  <p>Note <em>coarda</em> → <strong>coardă</strong>: the lemma comes back with its diacritic even when the input has none. Without a key you get a few calls a day to try it out; a free key raises that to 1,000.</p>
 
-  <h2>What we're building</h2>
-
-  <p>A hosted REST API — with an open-source core — covering the endpoints Romanian developers actually need:</p>
-
-  <div class="code-block">
-    <span class="comment"># Morphological analysis</span><br>
-    POST /analyze<br>
-    <span class="comment">→ lemma, POS, case, gender, number, person, tense per token, plus where each answer came from.</span><br>
-    <br>
-    <span class="comment"># Verb conjugation</span><br>
-    GET /conjugate/<span class="str">{verb}</span><br>
-    <span class="comment">→ seven moods, including perfect simplu
-  and viitor I. For a verb the conjugator does not recognise,
-  returns a predicted paradigm and marks it as predicted.</span><br>
-  
-  </div>
-
-  <p>The core is open source (MIT). It is built on openly licensed Romanian language resources — see <a href="https://api.lexicro.com/attribution">attribution</a>. Its output is provided under CC BY-SA 4.0, the same licence as those resources; the <a href="https://api.lexicro.com/terms">terms</a> explain what that means for you. The free tier is generous: 1,000 req/day, no credit card.</p>
+  <p class="hint-line"><strong>On Windows,</strong> the shell can strip Romanian diacritics from a <code>-d '…'</code> argument before it is sent. Put the JSON in a UTF-8 file and send it with <code>--data-binary @request.json</code>.</p>
 
   <hr class="divider">
 
-  <h2>Built on what already exists</h2>
-
-  <p>We're not starting from scratch. The data and models are there — they just need engineering:</p>
-
-  <p><strong>Data:</strong> the MULTEXT-East Romanian word-form lexicon (428k entries, CC BY-SA 4.0), the UD Romanian RRT treebank (9.5k annotated sentences, CC BY-SA 4.0, developed at RACAI), and 140 training sentences written by LexicRo (CC BY-SA 4.0). Full citations on the <a href="https://api.lexicro.com/attribution">attribution page</a>.</p>
-
-  <p><strong>Models:</strong> <code>bert-base-romanian-cased-v1</code> fine-tuned for morphological tagging, paired with lexicon lookup — the model resolves what the dictionary cannot, the dictionary supplies what the model would only guess at. verbecc for conjugation, extended.</p>
-
-  <p><strong>Infrastructure:</strong> FastAPI, Docker, full OpenAPI spec.</p>
-
-  <div class="callout green">
-    <div class="callout-label">Context, not just a dictionary</div>
-    <code>/analyze</code> handles contextual disambiguation, not just
-    dictionary lookup — it knows that <em>sare</em> is the noun <strong>sare</strong> ("salt") in
-    <em>Pune sare în mâncare</em> and the verb <strong>sări</strong> ("to jump") in
-    <em>Pisica sare pe masă</em>. Measured on the UD Romanian RRT test split with gold tokenisation:
-    <strong>98.22%</strong> part-of-speech accuracy, <strong>98.55%</strong> morphological features
-    (F1), <strong>96.56%</strong> lemma accuracy. Full numbers and caveats in the
-    <a href="https://api.lexicro.com/guide" style="color:var(--green)">documentation</a>.
-  </div>
-  
-  <hr class="divider">
-
-  <h2>What we're looking for right now</h2>
+  <h2>Why you can rely on it</h2>
 
   <div class="need-list">
     <div class="need-item">
       <div class="need-icon">01</div>
       <div class="need-text">
-        <strong>Honest feedback on the endpoint design</strong>
-        <span>Does this cover what you actually need? What's missing? What would make you use this over your current approach?</span>
+        <strong>Versioned answers</strong>
+        <span>Every response stamps <code>model_version</code>: the weights, lexicon and tagset together, plus the engine release. Pin it, and you know exactly what you are getting.</span>
       </div>
     </div>
     <div class="need-item">
       <div class="need-icon">02</div>
       <div class="need-text">
-        <strong>Early users willing to test the API</strong>
-        <span>If you're building something with Romanian text — edtech, content tools, document processing, language learning — we'd like to talk. Early users get priority feature input.</span>
+        <strong>Provenance on every token</strong>
+        <span><code>source</code> says whether an answer came from the lexicon, a suffix rule or the model. Where the lexicon knows several readings, <code>candidates</code> lists them instead of hiding them.</span>
       </div>
     </div>
     <div class="need-item">
       <div class="need-icon">03</div>
       <div class="need-text">
-        <strong>Academic and institutional connections</strong>
-        <span>If you work on Romanian language resources at a university or research institution, I'd like to hear from you — on tagsets, evaluation, or where an open Romanian NLP API would actually be useful in your work.</span>
+        <strong>A calibrated confidence</strong>
+        <span><code>confidence</code> is the probability the model gave the tag it chose, calibrated, so you can decide where to send low-confidence tokens for review.</span>
       </div>
     </div>
     <div class="need-item">
       <div class="need-icon">04</div>
       <div class="need-text">
-        <strong>Anyone who's built adjacent to this problem</strong>
-        <span>If you've already built a Romanian spell checker, worked with the UD treebank, or tried to fine-tune anything on Romanian — we'd genuinely like to hear what you learned.</span>
+        <strong>Measured, with the method stated</strong>
+        <span>98.22% part of speech and 96.56% lemma accuracy on the UD Romanian RRT test split with gold tokenisation, the standard Romanian benchmark. On raw text, tokenised by the API itself, lemma accuracy is 96.35%. The <a href="https://api.lexicro.com/guide">guide</a> has the full figures and a list of known limitations.</span>
       </div>
     </div>
   </div>
 
   <hr class="divider">
 
-  <div class="callout">
-    <div class="callout-label">On the business model</div>
-    Open core, hosted API, freemium tiers. The free tier is real and permanent — not a trial. A paid tier for higher volumes is coming soon, and it will fund continued development.
+  <h2>Endpoints</h2>
+
+  <div class="code-block">
+    <span class="comment"># Morphological analysis</span><br>
+    POST /analyze<br>
+    <span class="comment">→ lemma, part of speech and Universal Features for every token, with source, candidates and confidence.</span><br>
+    <br>
+    <span class="comment"># Verb conjugation</span><br>
+    GET /conjugate/<span class="str">{verb}</span><br>
+    <span class="comment">→ seven moods, including perfect simplu and viitor I. For a verb the conjugator does not recognise, a predicted paradigm, marked as predicted.</span>
   </div>
 
+  <p>Request and response shapes, rate limits and errors are in the <a href="https://api.lexicro.com/guide">guide</a> and the <a href="https://api.lexicro.com/docs">API explorer</a>. Service status: <a href="https://api.lexicro.com/health">/health</a>.</p>
+
+  <hr class="divider">
+
+  <h2>Limits and price</h2>
+
+  <div class="need-list">
+    <div class="need-item">
+      <div class="need-icon">—</div>
+      <div class="need-text">
+        <strong>No key</strong>
+        <span>A few calls a day, to try it out.</span>
+      </div>
+    </div>
+    <div class="need-item">
+      <div class="need-icon">€0</div>
+      <div class="need-text">
+        <strong>Free key: 1,000 requests a day</strong>
+        <span>Real and permanent, not a trial. No credit card. <a href="https://tally.so/r/GxBBbz">Get one</a>.</span>
+      </div>
+    </div>
+    <div class="need-item">
+      <div class="need-icon">+</div>
+      <div class="need-text">
+        <strong>Paid tier: coming soon</strong>
+        <span>For higher volumes. Need more now? <a href="mailto:contact@lexicro.com">Write to us</a>.</span>
+      </div>
+    </div>
+  </div>
+
+  <hr class="divider">
+
+  <h2>For researchers</h2>
+
+  <p>LexicRo uses the Universal Dependencies tagset and is measured on the UD Romanian RRT test split, so its output lines up with the treebank you already know. Its output is provided under CC BY-SA 4.0, the same licence as the resources it is built on; the <a href="https://api.lexicro.com/terms">terms</a> explain what that means, and the <a href="https://api.lexicro.com/attribution">attribution page</a> has full citations. Working on Romanian language resources? <a href="mailto:contact@lexicro.com">We'd like to hear from you</a>.</p>
+
+  <hr class="divider">
+
+  <h2>Built on</h2>
+
+  <p><strong>Data:</strong> the MULTEXT-East Romanian word-form lexicon (428k entries, CC BY-SA 4.0), the UD Romanian RRT treebank (9.5k annotated sentences, CC BY-SA 4.0, developed at RACAI), and 140 training sentences written by LexicRo (CC BY-SA 4.0).</p>
+
+  <p><strong>Models:</strong> <code>bert-base-romanian-cased-v1</code> fine-tuned for morphological tagging, paired with lexicon lookup: the model resolves what the dictionary cannot, the dictionary supplies what the model would only guess at. verbecc for conjugation, extended.</p>
+
+  <p>The service code is open source (MIT), on <a href="https://github.com/LexicRo">GitHub</a>.</p>
+
   <div class="cta-block">
-    <h3>Three ways in.</h3>
-    <p>Everything described here is live. Read the docs, or get in touch if you want to talk about your use case.</p>
+    <h3>Building something with Romanian text?</h3>
+    <p>Tell us what you need. Early users shape what comes next.</p>
     <div class="cta-links">
-      <a class="cta-link cta-primary" href="https://api.lexicro.com/guide" target="_blank" rel="noopener">Read the docs</a>
-      <a class="cta-link cta-secondary" href="https://tally.so/r/GxBBbz" target="_blank" rel="noopener">Get API access</a>
+      <a class="cta-link cta-primary" href="https://tally.so/r/GxBBbz" target="_blank" rel="noopener">Get a free key</a>
+      <a class="cta-link cta-secondary" href="https://demo.lexicro.com" target="_blank" rel="noopener">Try the demo</a>
       <a class="cta-link cta-secondary" href="mailto:contact@lexicro.com">Get in touch</a>
     </div>
   </div>
 
   <div class="post-footer">
     <span>LexicRo — updated December 2026</span>
-    <a href="https://lexicro.com">lexicro.com</a>
     <a href="https://github.com/LexicRo">github.com/LexicRo</a>
     <a href="mailto:contact@lexicro.com">contact@lexicro.com</a>
     <a href="https://api.lexicro.com/terms">Terms</a>
