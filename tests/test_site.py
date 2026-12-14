@@ -45,3 +45,11 @@ def test_has_description_and_og_tags():
     for tag in ('<meta name="description"', 'property="og:title"',
                 'property="og:description"', 'property="og:url"'):
         assert tag in html, tag
+
+
+def test_footer_names_the_operator():
+    # Payment-provider review matches the site to the legal entity; the Terms page carries the
+    # same name, address and CUI.
+    html = _html()
+    assert "Abolins Peter Andrew PFA" in html
+    assert "CUI 49246963" in html
