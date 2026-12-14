@@ -507,6 +507,14 @@ the `_domainkey` records stay at the DNS host and point where they point today. 
 4. Check from outside: `https://lexicro.com/` 200, `https://lexicro.com/fonts/OFL.txt` 200,
    `https://www.lexicro.com/` 301 to `https://lexicro.com/`, `http://lexicro.com/` 301 to https.
 
+**Done 2026-12-14.** The DNS was changed in cPanel's Zone Editor: the `lexicro.com` A record,
+with `www` a CNAME to it. The certificate expires 2027-03-14 and renews on the certbot timer.
+
+**After certbot, the host's vhost is no longer the repo file.** certbot added the 443 server
+blocks to `/etc/nginx/sites-available/lexicro.com`. Do **not** copy `ops/nginx/lexicro.com.conf`
+over it again; that would remove HTTPS. To change the vhost, edit the host file, then bring the
+repo copy into line with it.
+
 **Rollback:** set the two A records back to the previous web host. Keep the old copy of the page
 there for a week after cutover, then remove it. The old hosting stays, because it runs the mail.
 
