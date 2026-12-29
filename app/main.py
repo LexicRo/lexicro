@@ -13,6 +13,7 @@ import asyncpg
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
 
+from app.billing import config as billing_config
 from app.database import AsyncSessionLocal, database_ok
 from app.schema_state import diff, discover
 
@@ -116,6 +117,7 @@ async def _read_ledger() -> dict[str, str]:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    billing_config.check()
     verify_schema(await _read_ledger())
     yield
 
