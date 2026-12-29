@@ -520,3 +520,79 @@ there for a week after cutover, then remove it. The old hosting stays, because i
 
 Certificate renewal for these names is covered by the same certbot timer as `api.lexicro.com`
 (section 5).
+
+---
+
+## Starter billing
+
+The paid plan, on Stripe. **Everything is behind `BILLING_ENABLED` and off by default:** while it
+is off, `/upgrade`, `/manage` and `/billing/stripe` answer 404 and nothing talks to Stripe. The
+rate limiter never contacts Stripe either way, so a Stripe outage cannot take the API down.
+
+A key is on Starter while Stripe says its subscription is `active` or `past_due` (a failed renewal
+that is still being retried). The code is in `app/billing/`; one function, `sync_subscription`,
+applies a subscription's state to its key.
+
+### Settings, in `/opt/lexicro/.env`
+
+| Name | What it is |
+|---|---|
+| `BILLING_ENABLED` | `true` to switch on |
+| `STRIPE_SECRET_KEY` | A **restricted** key. Write: Checkout Sessions, Subscriptions. Read: Prices, Invoices, Charges, Events. Nothing else |
+| `STRIPE_WEBHOOK_SECRET` | The signing secret of the webhook endpoint below |
+| `BILLING_HEALTHCHECK_URL` | Ping URL of a daily healthchecks.io check. Create it when switching on |
+| `ADMIN_EMAIL` | Where alerts go. Default: contact@lexicro.com |
+
+The API refuses to start if billing is on and either Stripe value is missing. Sandbox and live have
+different values for both. Never use sandbox values on this host. `docker compose up -d` applies a
+change to `.env`; a plain `restart` does not.
+
+### Settings, in Stripe
+
+- **Webhook endpoint:** `https://api.lexicro.com/billing/stripe`, API version `2025-03-31.basil`,
+  with these six events: `checkout.session.completed`,
+  `checkout.session.async_payment_succeeded`, `customer.subscription.created`,
+  `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`.
+- **When all retries for a failed payment fail:** *cancel the subscription*.
+- **Price:** lookup key `starter_monthly`.
+
+### Switching off
+
+Set `BILLING_ENABLED=` and run `docker compose up -d`. This stops new sales and stops following
+Stripe. **It does not stop charging existing customers**, and their keys stay on Starter. Stripe
+keeps resending what it could not deliver for about three days; the nightly check catches up on the
+rest after switching on again.
+
+### Every night
+
+`scripts/reconcile_billing.py` runs at 04:30, after `sudo crontab /opt/lexicro/scripts/crontab`.
+It fixes what a lost message left wrong and emails what it did. To run it now:
+
+```bash
+docker compose exec api python scripts/reconcile_billing.py
+```
+
+### When an alert arrives
+
+| Alert | Do |
+|---|---|
+| No usable API key | Someone paid and got nothing. Find them in Stripe, then refund and cancel |
+| Second subscription for a key | Cancel the one it names in Stripe, and refund it |
+| Could not check, "No such subscription" | Almost always the wrong `STRIPE_SECRET_KEY`. Nobody has been downgraded |
+| Fixed | Nothing. If it happens often, look at failed deliveries on Stripe's webhook page |
+
+### By hand
+
+- **Cancel within 14 days:** in Stripe, cancel the subscription immediately and refund the unused
+  days: price paid x days left / days in the period. A partial refund alone does not cancel. A full
+  refund of the current period does, by itself.
+- **Leaked or lost key:** the customer replaces it at `/upgrade`. Plan and history move with it.
+- **Lost inbox, or a key with no address:** check who is asking first, then set the address. They
+  can then use `/upgrade`:
+
+  ```bash
+  docker compose exec db psql -U postgres lexicro -c "UPDATE api_keys SET email = 'new@example.com' WHERE key_prefix = 'lxr_xxxxxxxx'"
+  ```
+- **Deletion request:** `manage_keys.py delete` refuses while a subscription is live, and says what
+  would be lost if there is paid time left.
+- **Revoking a key** does not stop its subscription. The command warns you; cancel it in Stripe.
