@@ -183,6 +183,26 @@ async def apply_checkout(session: dict) -> SyncResult | None:
     return await sync_subscription(sub_id) if sub_id else None
 
 
+async def close_checkout(session_id: str) -> dict | None:
+    """Close an open Checkout page. If it has been completed, return it instead."""
+    try:
+        await stripe_api.expire_checkout(session_id)
+        return None
+    except stripe_api.StripeError:
+        pass  # not open any more, or a real failure: look
+    try:
+        checkout = await stripe_api.get_checkout(session_id)
+    except stripe_api.StripeError as exc:
+        if exc.status == 404:
+            return None
+        raise
+    if checkout["status"] == "complete":
+        return checkout
+    if checkout["status"] == "expired":
+        return None
+    raise stripe_api.StripeError(f"checkout {session_id} is still open and won't close")
+
+
 async def _apply_refund(charge: dict) -> None:
     """Refunding the current period in full ends the subscription now.
 

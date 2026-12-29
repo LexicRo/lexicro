@@ -116,7 +116,7 @@ async def _start_checkout(key_id: int, start_now: bool, session: Session):
             {"k": key_id},
         )).scalars().all()
         for session_id in earlier:
-            paid = await _close(session_id)
+            paid = await sync.close_checkout(session_id)
             if paid is None:
                 await db.execute(
                     text("UPDATE checkouts SET state = 'expired' WHERE stripe_session_id = :s"),
@@ -140,26 +140,6 @@ async def _start_checkout(key_id: int, start_now: bool, session: Session):
             {"s": checkout["id"], "k": key_id, "v": START_NOW_VERSION},
         )
     return RedirectResponse(checkout["url"], status_code=303)
-
-
-async def _close(session_id: str) -> dict | None:
-    """Close an open Checkout page. If it has been completed, return it instead."""
-    try:
-        await stripe_api.expire_checkout(session_id)
-        return None
-    except stripe_api.StripeError:
-        pass  # not open any more, or a real failure: look
-    try:
-        checkout = await stripe_api.get_checkout(session_id)
-    except stripe_api.StripeError as exc:
-        if exc.status == 404:
-            return None
-        raise
-    if checkout["status"] == "complete":
-        return checkout
-    if checkout["status"] == "expired":
-        return None
-    raise stripe_api.StripeError(f"checkout {session_id} is still open and won't close")
 
 
 @router.get("/upgrade/done")
