@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 from fastapi import Request, HTTPException
 from sqlalchemy import text
 
+from app.billing import config as billing
 from app.database import AsyncSessionLocal
 from app.keys import hash_key, looks_like_key
 
@@ -130,6 +131,15 @@ async def _refund_charge(request: Request) -> None:
         logger.exception("quota refund failed for %s", charge[0])
 
 
+def _next_step(tier: str | None, daily_limit: int) -> str:
+    """What someone at their limit can do. Only ever offer what /upgrade offers."""
+    if not billing.billing_enabled():
+        return "Upgrade your plan for a higher limit."
+    if tier != billing.STARTER_TIER and daily_limit < billing.STARTER_LIMIT:
+        return f"Upgrade for a higher limit: {billing.public_base_url()}/upgrade"
+    return "For a higher limit, get in touch: contact@lexicro.com"
+
+
 async def check_rate_limit(request: Request):
     """
     Check API key and rate limit for each request.
@@ -161,7 +171,7 @@ async def check_rate_limit(request: Request):
             key_hash = hash_key(api_key)
             result = await db.execute(
                 text(
-                    "SELECT daily_limit, active, revoked_at, key_prefix "
+                    "SELECT daily_limit, active, revoked_at, key_prefix, tier "
                     "FROM api_keys WHERE key_hash = :key_hash"
                 ),
                 {"key_hash": key_hash},
@@ -194,8 +204,7 @@ async def check_rate_limit(request: Request):
             if api_key:
                 detail = (
                     f"Daily rate limit exceeded for {key_prefix} "
-                    f"({daily_limit} requests/day). Upgrade your plan for a "
-                    f"higher limit."
+                    f"({daily_limit} requests/day). {_next_step(row.tier, daily_limit)}"
                 )
             else:
                 detail = (
