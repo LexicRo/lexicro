@@ -1,8 +1,9 @@
 """Transactional email via Resend.
 
-Only used for the key-verification double-opt-in flow. Every send includes BOTH
-an HTML part and a plain-text alternative: some clients render text-only, and a
-message with only an HTML part scores slightly worse with spam filters.
+Used for the key-verification double-opt-in flow, for managing a key, and for
+alerts to the operator. Messages to customers carry BOTH an HTML part and a
+plain-text alternative: some clients render text-only, and a message with only
+an HTML part scores slightly worse with spam filters.
 
 Config comes from the environment, never code:
   RESEND_API_KEY   - from the Resend dashboard
@@ -12,8 +13,14 @@ Config comes from the environment, never code:
 
 from __future__ import annotations
 
+import logging
 import os
+
 import httpx
+
+from app.billing.config import admin_email
+
+logger = logging.getLogger("lexicro.email")
 
 RESEND_API_URL = "https://api.resend.com/emails"
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
@@ -68,18 +75,11 @@ api.lexicro.com
 """
 
 
-async def send_verification_email(to: str, name: str, verify_url: str) -> None:
-    """Send the double-opt-in verification email. Raises on transport failure so
-    the caller can decide whether to surface it; the request row is already
-    stored, so a failed send can be retried without losing the pending request."""
-    display_name = (name or "there").strip() or "there"
-    payload = {
-        "from": EMAIL_FROM,
-        "to": [to],
-        "subject": "Confirm your LexicRo API key request",
-        "html": _VERIFY_HTML.format(name=display_name, verify_url=verify_url),
-        "text": _VERIFY_TEXT.format(name=display_name, verify_url=verify_url),
-    }
+async def send_email(to: str, subject: str, text: str, html: str | None = None) -> None:
+    """Send one message. Raises on transport failure or refusal."""
+    payload = {"from": EMAIL_FROM, "to": [to], "subject": subject, "text": text}
+    if html is not None:
+        payload["html"] = html
     headers = {
         "Authorization": f"Bearer {RESEND_API_KEY}",
         "Content-Type": "application/json",
@@ -87,3 +87,26 @@ async def send_verification_email(to: str, name: str, verify_url: str) -> None:
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.post(RESEND_API_URL, json=payload, headers=headers)
         resp.raise_for_status()
+
+
+async def send_verification_email(to: str, name: str, verify_url: str) -> None:
+    """Send the double-opt-in verification email. Raises on transport failure so
+    the caller can decide whether to surface it; the request row is already
+    stored, so a failed send can be retried without losing the pending request."""
+    display_name = (name or "there").strip() or "there"
+    await send_email(
+        to,
+        "Confirm your LexicRo API key request",
+        _VERIFY_TEXT.format(name=display_name, verify_url=verify_url),
+        _VERIFY_HTML.format(name=display_name, verify_url=verify_url),
+    )
+
+
+async def alert_admin(subject: str, text: str) -> None:
+    """Tell the operator something needs a person. Never raises: the alert is
+    about a problem, and must not become a second one. The log has it either way."""
+    logger.warning("%s: %s", subject, text)
+    try:
+        await send_email(admin_email(), f"[LexicRo] {subject}", text)
+    except Exception:
+        logger.exception("could not email the alert above")
