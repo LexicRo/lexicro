@@ -595,4 +595,5 @@ docker compose exec api python scripts/reconcile_billing.py
   ```
 - **Deletion request:** `manage_keys.py delete` refuses while a subscription is live, and says what
   would be lost if there is paid time left.
-- **Revoking a key** does not stop its subscription. The command warns you; cancel it in Stripe.
+- **Revoking a key** closes any payment page still open for it, but does not stop a subscription.
+  The command warns you if there is one; cancel it in Stripe.

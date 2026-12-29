@@ -1,11 +1,13 @@
 """manage_keys.py delete and revoke, for people with a paid plan."""
 
+import asyncio
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import asyncpg
 import pytest
+from sqlalchemy import text
 
 from app.billing import sync
 from tests.billing_fixtures import (  # noqa: F401
@@ -177,3 +179,53 @@ async def test_delete_notices_a_second_subscription(cli, billing_db, stripe):
     refused, _ = await cli("delete", "--email", ANA, "--forfeit-paid-time", "--yes")
     assert "sub_2" in refused and await keys_left(billing_db) == 1
     assert stripe.count("cancel_subscription") == 0
+
+
+# ------------------------------------------------ revoking with a page open
+
+
+async def test_revoke_closes_an_open_payment_page(cli, billing_db, stripe):
+    key = await billing_db.add_key(ANA)
+    session = await _open_checkout(billing_db, stripe, key)
+    other = await _open_checkout(billing_db, stripe, await billing_db.add_key("bob@b.co"))
+    _, out = await cli("revoke", "--prefix", key.key_prefix)
+    assert stripe.sessions[session]["status"] == "expired"
+    assert stripe.sessions[other]["status"] == "open"
+    assert "revoked 1 key(s)" in out and "WARNING" not in out
+
+
+async def test_revoke_waits_for_a_payment_page_being_opened(cli, billing_db, stripe):
+    """Started before the key was revoked, recorded after."""
+    key = await billing_db.add_key(ANA)
+    async with billing_db.sessionmaker() as db, db.begin():
+        await db.execute(text("SELECT pg_advisory_xact_lock(:n, :k)"),
+                         {"n": sync.CHECKOUT_LOCK, "k": await billing_db.key_id(key)})
+        revoking = asyncio.create_task(cli("revoke", "--prefix", key.key_prefix))
+        await asyncio.sleep(0.5)
+        assert (await billing_db.key_row(key.key_prefix))["revoked_at"] is not None
+        assert not revoking.done()
+        session = await _open_checkout(billing_db, stripe, key)
+    await asyncio.wait_for(revoking, timeout=5)
+    assert stripe.sessions[session]["status"] == "expired"
+
+
+async def test_revoke_reports_a_payment_already_made(cli, billing_db, stripe):
+    key = await billing_db.add_key(ANA)
+    stripe.pay(await _open_checkout(billing_db, stripe, key))
+    _, out = await cli("revoke", "--prefix", key.key_prefix)
+    assert "WARNING" in out and "sub_1" in out and "refund" in out
+
+
+async def test_revoke_works_when_stripe_does_not(cli, billing_db, stripe):
+    key = await billing_db.add_key(ANA)
+    session = await _open_checkout(billing_db, stripe, key)
+    stripe.failing |= {"expire_checkout", "get_checkout"}
+    refused, out = await cli("revoke", "--prefix", key.key_prefix)
+    assert refused == "" and (await billing_db.key_row(key.key_prefix))["revoked_at"] is not None
+    assert "WARNING" in out and session in out
+
+
+async def test_revoke_without_a_payment_page_never_asks_stripe(cli, billing_db, stripe):
+    key = await billing_db.add_key(ANA)
+    await cli("revoke", "--prefix", key.key_prefix)
+    assert stripe.calls == []

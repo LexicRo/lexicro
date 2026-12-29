@@ -38,6 +38,8 @@ REFUND_EVENT = "charge.refunded"
 CHECKOUTS = asyncio.Semaphore(3)
 SYNCS = asyncio.Semaphore(4)
 
+CHECKOUT_LOCK = 0x4C58  # any fixed number: one checkout at a time per key
+
 _MAX_KEY_ID = 2**31 - 1  # api_keys.id is an INTEGER
 
 

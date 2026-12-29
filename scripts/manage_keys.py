@@ -130,6 +130,7 @@ async def revoke(args) -> None:
             "WHERE k.key_prefix = $1 AND s.status IN ('active', 'past_due')",
             args.prefix,
         )
+        warnings = await _close_payment_pages(conn, args.prefix)
     finally:
         await conn.close()
     n = int(result.split()[-1])
@@ -138,6 +139,49 @@ async def revoke(args) -> None:
     for row in live:
         print(f"WARNING: subscription {row['stripe_subscription_id']} is still live, so the "
               "customer is still being charged. Cancel it in Stripe.")
+    for warning in warnings:
+        print(f"WARNING: {warning}")
+
+
+async def _close_payment_pages(conn, prefix: str) -> list[str]:
+    """A revoked key can't start a checkout, but one opened earlier could still be
+    paid. Close it. Returns what needs a person."""
+    from app import database
+    from app.billing import stripe_api, sync
+
+    warnings = []
+    ids = [r["id"] for r in await conn.fetch(
+        "SELECT id FROM api_keys WHERE key_prefix = $1", prefix)]
+    try:
+        for key_id in ids:
+            async with conn.transaction():
+                # Wait for a page that is being opened at this moment, to see it too.
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock($1::int, $2::int)", sync.CHECKOUT_LOCK, key_id
+                )
+                # A Checkout page lives for 24 hours at most.
+                pages = await conn.fetch(
+                    "SELECT stripe_session_id FROM checkouts WHERE api_key_id = $1 "
+                    "AND state = 'open' AND created_at > now() - interval '25 hours'", key_id,
+                )
+            for page in pages:
+                session_id = page["stripe_session_id"]
+                try:
+                    paid = await sync.close_checkout(session_id)
+                except stripe_api.StripeError as exc:
+                    warnings.append(
+                        f"payment page {session_id} could not be closed, and can still be "
+                        f"paid. Expire it in Stripe, or run this again. ({exc})"
+                    )
+                    continue
+                if paid is not None:
+                    warnings.append(
+                        f"the customer had just paid: subscription {paid.get('subscription')}. "
+                        "Cancel and refund it in Stripe."
+                    )
+    finally:
+        await database.billing_engine.dispose()
+    return warnings
 
 
 async def erase_subject(conn, email: str, apply: bool) -> dict[str, int]:

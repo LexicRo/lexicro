@@ -29,7 +29,6 @@ router = APIRouter(
     tags=["Billing"], include_in_schema=False, dependencies=[Depends(require_billing)]
 )
 
-_CHECKOUT_LOCK = 0x4C58  # any fixed number: one checkout at a time per key
 _BACK = f'<a href="/manage/keys" style="{BUTTON}">Back to your keys</a>'
 
 
@@ -99,7 +98,7 @@ async def _start_checkout(key_id: int, start_now: bool, session: Session):
         # A lock of our own, not the api_keys row: the limiter writes to that row
         # on every request, and Stripe can be slow.
         await db.execute(
-            text("SELECT pg_advisory_xact_lock(:n, :k)"), {"n": _CHECKOUT_LOCK, "k": key_id}
+            text("SELECT pg_advisory_xact_lock(:n, :k)"), {"n": sync.CHECKOUT_LOCK, "k": key_id}
         )
         found = await my_keys(db, session.email, key_id)
         if not found:
