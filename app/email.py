@@ -15,16 +15,18 @@ from __future__ import annotations
 
 import logging
 import os
+from html import escape
 
 import httpx
 
-from app.billing.config import admin_email
+from app.billing.config import KEY_SAFETY, admin_email
 
 logger = logging.getLogger("lexicro.email")
 
 RESEND_API_URL = "https://api.resend.com/emails"
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
 EMAIL_FROM = os.environ.get("EMAIL_FROM", "LexicRo <noreply@lexicro.com>")
+FREE_KEY_FORM = "https://tally.so/r/GxBBbz"
 
 # Inline CSS only — external stylesheets and web fonts are stripped by many
 # clients. Keep it simple and it renders everywhere.
@@ -99,6 +101,57 @@ async def send_verification_email(to: str, name: str, verify_url: str) -> None:
         "Confirm your LexicRo API key request",
         _VERIFY_TEXT.format(name=display_name, verify_url=verify_url),
         _VERIFY_HTML.format(name=display_name, verify_url=verify_url),
+    )
+
+
+def _simple_html(paragraphs: list[str], link: tuple[str, str] | None = None) -> str:
+    """A short message in the same frame as the verification email. Escapes its input."""
+    parts = [f'<p style="margin:0 0 14px;">{escape(p)}</p>' for p in paragraphs]
+    if link:
+        label, url = link
+        parts.insert(1, (
+            '<p style="margin:22px 0;text-align:center;">'
+            f'<a href="{escape(url)}" style="background:#0F6E56;color:#ffffff;'
+            "text-decoration:none;padding:12px 26px;border-radius:6px;font-weight:600;"
+            f'font-size:15px;display:inline-block;">{escape(label)}</a></p>'
+        ))
+    return (
+        '<!doctype html><html><body style="margin:0;padding:32px 0;background:#f4f4f2;'
+        "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;\">"
+        '<div style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:10px;'
+        'overflow:hidden;border:1px solid #e3e1d9;">'
+        '<div style="background:#0F6E56;padding:20px 28px;color:#ffffff;font-size:20px;'
+        'font-weight:700;">LexicRo</div>'
+        '<div style="padding:28px;color:#2c2c2a;font-size:15px;line-height:1.55;">'
+        + "".join(parts) + "</div></div></body></html>"
+    )
+
+
+async def send_manage_link(to: str, url: str) -> None:
+    """The one-time link to someone's keys."""
+    opening = "Here is your link to manage your LexicRo API keys:"
+    rest = [
+        "It works once, for one hour. If you didn't ask for it, ignore this email: "
+        "nothing changes until the link is used.",
+        KEY_SAFETY,
+    ]
+    await send_email(
+        to, "Your LexicRo link", "\n\n".join([opening, url, *rest]),
+        _simple_html([opening, *rest], ("Manage my keys", url)),
+    )
+
+
+async def send_no_key(to: str) -> None:
+    """Someone asked to upgrade with an address that has no key."""
+    opening = (
+        "Someone asked to upgrade a LexicRo key using this address, but there isn't a key "
+        "for it. If you signed up with a different address, use that one. If you're new, get "
+        "a free key first: it takes a minute and needs no card."
+    )
+    rest = ["If this wasn't you, ignore this email.", KEY_SAFETY]
+    await send_email(
+        to, "No LexicRo key for this address", "\n\n".join([opening, FREE_KEY_FORM, *rest]),
+        _simple_html([opening, *rest], ("Get a free key", FREE_KEY_FORM)),
     )
 
 

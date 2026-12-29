@@ -25,6 +25,12 @@ START_NOW_TEXT = (
     "I can get a refund for the days I haven't used."
 )
 
+# Shown wherever someone might wonder whether to type a key in.
+KEY_SAFETY = (
+    "Your API key belongs only in the X-API-Key header of your requests. We will never "
+    "ask you for it anywhere else: not by email, not on a web page, not in support."
+)
+
 _REQUIRED = ("STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET")
 
 

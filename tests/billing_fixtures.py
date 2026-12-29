@@ -9,12 +9,14 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import asyncpg
+import httpx
 import pytest
 import pytest_asyncio
 from dotenv import load_dotenv
@@ -252,3 +254,32 @@ def outbox(monkeypatch):
 
     monkeypatch.setattr(email_module, "send_email", capture)
     return sent
+
+
+# ---------------------------------------------------------------- the pages
+
+
+@pytest_asyncio.fixture
+async def web(billing_db, billing_on):
+    """A browser, near enough: keeps cookies, speaks https, follows nothing."""
+    from app.main import app
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://testserver"
+    ) as client:
+        yield client
+
+
+def link_in(message) -> str:
+    """The token in an emailed link."""
+    return re.search(r"/manage\?token=([\w-]+)", message.text).group(1)
+
+
+async def sign_in(web, outbox, email="ana@example.com") -> None:
+    await web.post("/upgrade", data={"email": email})
+    response = await web.post("/manage", data={"token": link_in(outbox[-1])})
+    assert response.status_code == 303, response.text
+
+
+def csrf_in(response) -> str:
+    return re.search(r'name="csrf" value="([0-9a-f]{64})"', response.text).group(1)
