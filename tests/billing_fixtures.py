@@ -188,7 +188,7 @@ class FakeStripe:
 
     async def create_checkout(self, key_id, price_id, success_url, cancel_url):
         self._call("create_checkout", key_id, price_id, success_url, cancel_url)
-        sid = f"cs_{len(self.sessions) + 1}"
+        sid = f"cs_{self.count("create_checkout")}"
         self.sessions[sid] = {
             "id": sid, "url": f"https://checkout.stripe.test/{sid}", "status": "open",
             "payment_status": "unpaid", "subscription": None,
