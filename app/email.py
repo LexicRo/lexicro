@@ -155,6 +155,20 @@ async def send_no_key(to: str) -> None:
     )
 
 
+async def send_key_replaced(to: str, old_prefix: str, new_prefix: str) -> None:
+    """So that an owner who did not do this finds out."""
+    parts = [
+        f"Your LexicRo API key {old_prefix}… was replaced. The new one starts with "
+        f"{new_prefix}. The old one no longer works.",
+        "If this wasn't you, someone else can read your email. Secure your inbox, then "
+        "replace the key again, or write to contact@lexicro.com.",
+        KEY_SAFETY,
+    ]
+    await send_email(
+        to, "Your LexicRo API key was replaced", "\n\n".join(parts), _simple_html(parts)
+    )
+
+
 async def alert_admin(subject: str, text: str) -> None:
     """Tell the operator something needs a person. Never raises: the alert is
     about a problem, and must not become a second one. The log has it either way."""

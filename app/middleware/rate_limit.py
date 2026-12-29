@@ -215,10 +215,15 @@ async def check_rate_limit(request: Request):
         if key_hash is not None:
             # Cheap, and makes `manage_keys.py list` genuinely useful for
             # spotting keys that were issued and never touched.
-            await db.execute(
+            touched = await db.execute(
                 text("UPDATE api_keys SET last_used_at = NOW() WHERE key_hash = :h"),
                 {"h": key_hash},
             )
+            if touched.rowcount == 0:
+                # Replaced by its owner since it was looked up above. Refuse, and
+                # leave uncommitted what was just recorded: it would sit under a
+                # key that no longer exists.
+                raise HTTPException(status_code=401, detail="Invalid API key.")
 
         await db.commit()
         # Set only after the charge is committed: refund_on_server_error must

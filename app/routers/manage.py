@@ -3,6 +3,7 @@
     /upgrade       ask for a link by email; the answer is always the same
     /manage        the link: a button, because mail scanners open links
     /manage/keys   the address's keys, by prefix
+    /manage/replace  a new secret for one of them
 """
 
 from __future__ import annotations
@@ -15,12 +16,13 @@ from fastapi.responses import RedirectResponse
 
 from app import database, email as mail
 from app.billing.config import public_base_url, require_billing
+from app.key_replace import replace_key
 from app.manage_session import (
-    COOKIE, SESSION_SECONDS, LinkRequest, Session, can_upgrade, my_keys, open_session,
+    COOKIE, SESSION_SECONDS, LinkRequest, Session, can_upgrade, check_csrf, my_keys, open_session,
     request_link, require_session,
 )
 from app.middleware.rate_limit import client_ip
-from app.pages import BUTTON, INPUT, KEY_SAFETY_HTML, page
+from app.pages import BUTTON, INPUT, KEY_SAFETY_HTML, KeyId, no_such_key, page
 
 logger = logging.getLogger("lexicro.manage")
 
@@ -136,3 +138,51 @@ def _key_html(key) -> str:
         + "<br>".join(lines)
         + f'<p style="margin:8px 0 0;">{" &nbsp; ".join(actions)}</p>{cancel}</div>'
     )
+
+
+@router.get("/manage/replace")
+async def confirm_replace(key: KeyId = 0, session: Session = Depends(require_session)):
+    async with database.AsyncSessionLocal() as db:
+        found = await my_keys(db, session.email, key)
+    if not found:
+        return no_such_key()
+    return page("Replace key", f"""
+    <p style="margin:0 0 14px;">Replace <code>{html.escape(found[0].key_prefix or "")}…</code>
+    with a new key?</p>
+    <p style="margin:0 0 18px;"><strong>The old key stops working immediately.</strong>
+    Your plan, your usage history and today's count move to the new one.</p>
+    <form method="post" action="/manage/replace" style="margin:0;">
+      <input type="hidden" name="key" value="{key}">
+      <input type="hidden" name="csrf" value="{session.csrf}">
+      <button type="submit" style="{BUTTON}">Replace key</button>
+      &nbsp; <a href="/manage/keys">Keep it</a>
+    </form>""", private=True)
+
+
+@router.post("/manage/replace")
+async def do_replace(
+    background: BackgroundTasks, key: KeyId = Form(0), csrf: str = Form(""),
+    session: Session = Depends(require_session),
+):
+    check_csrf(session, csrf)
+    async with database.AsyncSessionLocal() as db, db.begin():
+        found = await my_keys(db, session.email, key)
+        new = await replace_key(db, key, session.email) if found else None
+    if new is None:
+        return no_such_key()
+    background.add_task(_tell_owner, session.email, found[0].key_prefix or "", new.key_prefix)
+    return page("Your new API key", f"""
+    <p style="margin:0 0 14px;">Here is your new API key. <strong>Copy it now, it is shown
+    only once</strong> and can't be recovered. The old one no longer works.</p>
+    <div style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:15px;
+        background:#f4f4f2;border:1px solid #e3e1d9;border-radius:6px;padding:14px;
+        word-break:break-all;">{new.secret}</div>
+    <p style="margin:16px 0 0;"><a href="/manage/keys">Back to your keys</a></p>
+    {KEY_SAFETY_HTML}""", private=True)
+
+
+async def _tell_owner(to: str, old_prefix: str, new_prefix: str) -> None:
+    try:
+        await mail.send_key_replaced(to, old_prefix, new_prefix)
+    except Exception:
+        logger.exception("could not send a key-replaced email")
