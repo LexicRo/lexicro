@@ -36,6 +36,13 @@ services:
       EMAIL_FROM: ${EMAIL_FROM}
       TALLY_WEBHOOK_SECRET: ${TALLY_WEBHOOK_SECRET}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      # The paid plan. Off unless BILLING_ENABLED is true; `:-` keeps compose quiet
+      # while these are absent from .env.
+      BILLING_ENABLED: ${BILLING_ENABLED:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      BILLING_HEALTHCHECK_URL: ${BILLING_HEALTHCHECK_URL:-}
       DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD}@db:5432/lexicro
       LEXICRO_MODEL_DIR: /models/analyze-v3
       OMP_NUM_THREADS: "2"

@@ -23,6 +23,18 @@ AsyncSessionLocal = sessionmaker(
 )
 
 
+# The key and plan pages have connections of their own. They can hold one while
+# waiting for Stripe, and must never use up the ones the limiter needs: however
+# slow Stripe is, or however often someone clicks, the API keeps answering.
+BILLING_POOL = {"pool_size": 5, "max_overflow": 5, "pool_timeout": 10}
+billing_engine = create_async_engine(
+    DATABASE_URL, echo=False, pool_pre_ping=True, **BILLING_POOL
+)
+BillingSessionLocal = sessionmaker(
+    billing_engine, class_=AsyncSession, expire_on_commit=False
+)
+
+
 async def get_db():
     async with AsyncSessionLocal() as session:
         yield session

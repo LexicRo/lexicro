@@ -28,12 +28,13 @@ import secrets
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Request, Form
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app.database import AsyncSessionLocal
 from app.keys import generate_key, hash_key
 from app.email import send_verification_email
+from app.pages import page
 
 router = APIRouter(tags=["Keys"], include_in_schema=False)
 
@@ -156,21 +157,10 @@ async def request_key(request: Request):
     return JSONResponse({"ok": True}, status_code=200)
 
 
-def _page(title: str, body_html: str, status: int = 200) -> HTMLResponse:
-    html = f"""<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title}</title></head>
-<body style="margin:0;background:#f4f4f2;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#2c2c2a;">
-<div style="max-width:560px;margin:48px auto;background:#fff;border:1px solid #e3e1d9;border-radius:10px;overflow:hidden;">
-<div style="background:#0F6E56;padding:18px 26px;color:#fff;font-size:20px;font-weight:700;">LexicRo</div>
-<div style="padding:26px;line-height:1.55;font-size:15px;">{body_html}</div></div></body></html>"""
-    return HTMLResponse(html, status_code=status)
-
-
 @router.get("/keys/verify")
 async def verify_key(token: str = ""):
     if not token:
-        return _page("Invalid link", "<p>This verification link is missing its token.</p>", 400)
+        return page("Invalid link", "<p>This verification link is missing its token.</p>", 400)
 
     token_hash = hash_key(token)
     async with AsyncSessionLocal() as db:
@@ -181,15 +171,15 @@ async def verify_key(token: str = ""):
         )).first()
 
         if not row:
-            return _page("Invalid link",
+            return page("Invalid link",
                          "<p>This link isn't valid. Please "
                          "<a href='https://tally.so/r/GxBBbz'>request a new key</a>.</p>", 404)
         if row.consumed_at is not None:
-            return _page("Already used",
+            return page("Already used",
                          "<p>This link has already been used. If you didn't save your key, "
                          "<a href='https://tally.so/r/GxBBbz'>request a new one</a>.</p>", 410)
         if row.expires_at < datetime.now(timezone.utc):
-            return _page("Link expired",
+            return page("Link expired",
                          "<p>This link has expired. "
                          "<a href='/keys/resend'>Get a fresh verification link</a> "
                          "sent to the same address.</p>", 410)
@@ -218,7 +208,7 @@ async def verify_key(token: str = ""):
     <p style="margin:16px 0 0;font-size:14px;">Send it in the <code>X-API-Key</code> header.
     Full docs at <a href="https://api.lexicro.com/guide">api.lexicro.com/guide</a>.</p>
     """
-    return _page("Your API key", body)
+    return page("Your API key", body)
 
 
 @router.post("/keys/resend")
@@ -228,7 +218,7 @@ async def resend_verification(request: Request, email: str = Form(...)):
     email = (email or "").strip().lower()
     ip = _client_ip(request)
 
-    neutral = _page(
+    neutral = page(
         "Check your inbox",
         "<p>If that address has a pending key request, we've re-sent the "
         "verification link. It can take a minute to arrive — check spam too.</p>"
@@ -302,4 +292,4 @@ async def resend_form():
         cursor:pointer;">Re-send verification link</button>
     </form>
     """
-    return _page("Re-send verification", body)
+    return page("Re-send verification", body)

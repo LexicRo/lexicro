@@ -2,7 +2,7 @@ from fastapi import FastAPI, Depends
 from fastapi.security import APIKeyHeader
 from fastapi.responses import JSONResponse
 from app.middleware.rate_limit import check_rate_limit, refund_on_server_error
-from app.routers import conjugate, lookup, inflect, difficulty, analyze, docs
+from app.routers import conjugate, lookup, inflect, difficulty, analyze, billing, docs, manage
 from app.routers.keys import router as keys_router   # match your actual path/name
 from app import __version__
 
@@ -13,6 +13,7 @@ import asyncpg
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
 
+from app.billing import config as billing_config
 from app.database import AsyncSessionLocal, database_ok
 from app.schema_state import diff, discover
 
@@ -116,6 +117,7 @@ async def _read_ledger() -> dict[str, str]:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    billing_config.check()
     verify_schema(await _read_ledger())
     yield
 
@@ -152,6 +154,8 @@ app.include_router(conjugate.router, dependencies=dependencies)
 app.include_router(analyze.router, dependencies=dependencies)
 app.include_router(docs.router)          # public, no dependencies
 app.include_router(keys_router)
+app.include_router(manage.router)       # these two answer 404
+app.include_router(billing.router)      # unless BILLING_ENABLED
 
 # HEAD because UptimeRobot probes with it and its free plan cannot switch to
 # GET; FastAPI's @app.get() alone answers HEAD with 405. Kept out of the

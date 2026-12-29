@@ -49,6 +49,7 @@ CREATE TABLE api_keys (
     id           SERIAL PRIMARY KEY,
     key_hash     VARCHAR(64) UNIQUE NOT NULL,
     key_prefix   VARCHAR(16),
+    tier         VARCHAR(20) DEFAULT 'free',
     daily_limit  INTEGER DEFAULT 1000,
     active       BOOLEAN DEFAULT TRUE,
     last_used_at TIMESTAMPTZ,
@@ -79,12 +80,12 @@ class Scratch:
         self.conn = conn
         self.schema = schema
 
-    async def add_key(self, daily_limit=1000, active=True, revoked=False):
+    async def add_key(self, daily_limit=1000, active=True, revoked=False, tier="free"):
         key = generate_key()
         await self.conn.execute(
-            "INSERT INTO api_keys (key_hash, key_prefix, daily_limit, active, revoked_at) "
-            "VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN NOW() END)",
-            key.key_hash, key.key_prefix, daily_limit, active, revoked,
+            "INSERT INTO api_keys (key_hash, key_prefix, daily_limit, active, revoked_at, tier) "
+            "VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN NOW() END, $6)",
+            key.key_hash, key.key_prefix, daily_limit, active, revoked, tier,
         )
         return key
 
@@ -382,6 +383,55 @@ async def test_an_inactive_key_is_401_naming_it(db):
     assert exc.value.status_code == 401
     assert "inactive" in exc.value.detail
     assert await db.usage(f"key:{key.key_hash}") is None
+
+
+# ------------------------------------------------- what a 429 tells you to do
+
+
+async def _limit_message(db, api_key=None, tracker=None, used=0) -> str:
+    await db.conn.execute(
+        "INSERT INTO usage_daily (tracker, day, count) VALUES ($1, $2, $3)",
+        tracker, _today(), used,
+    )
+    with pytest.raises(HTTPException) as exc:
+        await check_rate_limit(_request(api_key))
+    assert exc.value.status_code == 429
+    return exc.value.detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tier,limit", [("free", 1000), ("starter", 10000)])
+async def test_the_message_is_unchanged_while_billing_is_off(db, monkeypatch, tier, limit):
+    monkeypatch.delenv("BILLING_ENABLED", raising=False)
+    key = await db.add_key(limit, tier=tier)
+    assert await _limit_message(db, key.secret, f"key:{key.key_hash}", limit) == (
+        f"Daily rate limit exceeded for {key.key_prefix} ({limit} requests/day). "
+        "Upgrade your plan for a higher limit."
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tier,limit,upgradable", [
+    ("free", 1000, True), ("partner", 5000, True),
+    ("starter", 10000, False), ("partner", 50000, False),
+])
+async def test_the_message_fits_the_plan(db, monkeypatch, tier, limit, upgradable):
+    monkeypatch.setenv("BILLING_ENABLED", "true")
+    key = await db.add_key(limit, tier=tier)
+    message = await _limit_message(db, key.secret, f"key:{key.key_hash}", limit)
+    assert message.startswith(
+        f"Daily rate limit exceeded for {key.key_prefix} ({limit} requests/day). ")
+    assert ("https://api.lexicro.com/upgrade" in message) is upgradable
+    assert ("get in touch: contact@lexicro.com" in message) is not upgradable
+    assert ("pgrade" in message) is upgradable
+
+
+@pytest.mark.asyncio
+async def test_the_anonymous_message_does_not_change(db, monkeypatch):
+    monkeypatch.setenv("BILLING_ENABLED", "true")
+    assert await _limit_message(db, None, "ip:203.0.113.7", ANONYMOUS_LIMIT) == (
+        "Daily rate limit exceeded (10 requests/day). Provide an API key for a higher limit."
+    )
 
 
 # --------------------------------------------------------------- migration
