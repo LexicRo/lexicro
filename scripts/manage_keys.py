@@ -13,6 +13,9 @@ Run it inside the api container so it picks up DATABASE_URL:
     docker compose exec api python scripts/manage_keys.py delete \
         --email someone@example.com          # dry run; add --yes to delete
 
+`delete` refuses while the person has a live subscription. If they have cancelled
+but have paid time left, it says how much; --forfeit-paid-time goes ahead anyway.
+
 Manual issuance is deliberate for now. It is a real signup path, it takes an
 hour rather than a week, and it puts you in direct contact with the first
 people using the API -- which is worth more at this stage than automation.
@@ -27,6 +30,7 @@ import argparse
 import asyncio
 import os
 import sys
+from datetime import datetime, timezone
 
 import asyncpg
 
@@ -42,9 +46,13 @@ def dsn() -> str:
     return url.replace("postgresql+asyncpg://", "postgresql://")
 
 
+async def connect() -> asyncpg.Connection:
+    return await asyncpg.connect(dsn())
+
+
 async def issue(args) -> None:
     key = generate_key()
-    conn = await asyncpg.connect(dsn())
+    conn = await connect()
     try:
         await conn.execute(
             """
@@ -72,7 +80,7 @@ async def issue(args) -> None:
 
 
 async def list_keys(args) -> None:
-    conn = await asyncpg.connect(dsn())
+    conn = await connect()
     try:
         rows = await conn.fetch(
             """
@@ -105,7 +113,7 @@ async def list_keys(args) -> None:
 
 
 async def revoke(args) -> None:
-    conn = await asyncpg.connect(dsn())
+    conn = await connect()
     try:
         # Revoke by prefix: the full key is unrecoverable, which is the point.
         result = await conn.execute(
@@ -116,18 +124,28 @@ async def revoke(args) -> None:
             """,
             args.prefix,
         )
+        live = await conn.fetch(
+            "SELECT s.stripe_subscription_id FROM subscriptions s "
+            "JOIN api_keys k ON k.id = s.api_key_id "
+            "WHERE k.key_prefix = $1 AND s.status IN ('active', 'past_due')",
+            args.prefix,
+        )
     finally:
         await conn.close()
     n = int(result.split()[-1])
     print(f"revoked {n} key(s) with prefix {args.prefix}"
           if n else f"no active key with prefix {args.prefix}")
+    for row in live:
+        print(f"WARNING: subscription {row['stripe_subscription_id']} is still live, so the "
+              "customer is still being charged. Cancel it in Stripe.")
 
 
 async def erase_subject(conn, email: str, apply: bool) -> dict[str, int]:
     """Count -- and if `apply`, delete -- everything held about one person.
 
     That is: their keys (matched on email, case-insensitively), every request
-    and daily count recorded against those keys, and their key-request rows.
+    and daily count recorded against those keys, the subscriptions and checkouts
+    behind them, and their key-request and emailed-link rows.
     One transaction, so a failure part-way deletes nothing.
 
     What this cannot reach: requests they made WITHOUT a key, which are
@@ -136,12 +154,11 @@ async def erase_subject(conn, email: str, apply: bool) -> dict[str, int]:
     The privacy policy says both.
     """
     async with conn.transaction():
-        hashes = [
-            r["key_hash"]
-            for r in await conn.fetch(
-                "SELECT key_hash FROM api_keys WHERE lower(email) = lower($1)", email
-            )
-        ]
+        keys = await conn.fetch(
+            "SELECT id, key_hash FROM api_keys WHERE lower(email) = lower($1)", email
+        )
+        hashes = [r["key_hash"] for r in keys]
+        ids = [r["id"] for r in keys]
         trackers = [f"key:{h}" for h in hashes]
         counts = {
             "api_keys": len(hashes),
@@ -156,6 +173,15 @@ async def erase_subject(conn, email: str, apply: bool) -> dict[str, int]:
             "key_requests": await conn.fetchval(
                 "SELECT COUNT(*) FROM key_requests WHERE lower(email) = lower($1)", email
             ),
+            "subscriptions": await conn.fetchval(
+                "SELECT COUNT(*) FROM subscriptions WHERE api_key_id = ANY($1::int[])", ids
+            ),
+            "checkouts": await conn.fetchval(
+                "SELECT COUNT(*) FROM checkouts WHERE api_key_id = ANY($1::int[])", ids
+            ),
+            "manage_links": await conn.fetchval(
+                "SELECT COUNT(*) FROM manage_links WHERE lower(email) = lower($1)", email
+            ),
         }
         if apply:
             await conn.execute(
@@ -163,6 +189,15 @@ async def erase_subject(conn, email: str, apply: bool) -> dict[str, int]:
             )
             await conn.execute(
                 "DELETE FROM request_log WHERE key_hash = ANY($1::varchar[])", hashes
+            )
+            await conn.execute(
+                "DELETE FROM subscriptions WHERE api_key_id = ANY($1::int[])", ids
+            )
+            await conn.execute(
+                "DELETE FROM checkouts WHERE api_key_id = ANY($1::int[])", ids
+            )
+            await conn.execute(
+                "DELETE FROM manage_links WHERE lower(email) = lower($1)", email
             )
             await conn.execute(
                 "DELETE FROM api_keys WHERE lower(email) = lower($1)", email
@@ -173,10 +208,90 @@ async def erase_subject(conn, email: str, apply: bool) -> dict[str, int]:
     return counts
 
 
+async def deletion_check(conn, email: str) -> list[dict]:
+    """The person's live subscriptions, as we hold them."""
+    rows = await conn.fetch(
+        "SELECT s.stripe_subscription_id, k.key_prefix, s.cancel_at_period_end, s.paid_until "
+        "FROM subscriptions s JOIN api_keys k ON k.id = s.api_key_id "
+        "WHERE lower(k.email) = lower($1) AND s.status IN ('active', 'past_due') "
+        "ORDER BY s.stripe_subscription_id", email,
+    )
+    return [dict(r) for r in rows]
+
+
+async def _settle(conn, email: str, apply: bool) -> None:
+    """Bring what we hold about a person's payments up to date before deciding.
+
+    When really deleting, also close any payment page they still have open: paying
+    on it afterwards would charge them for a key that is gone.
+    """
+    # Imported here: they need DATABASE_URL, which `--help` should not.
+    from app.billing import sync
+    from app.billing.config import billing_enabled
+
+    if apply:
+        # A Checkout page lives for 24 hours at most.
+        for row in await conn.fetch(
+            "SELECT c.stripe_session_id FROM checkouts c JOIN api_keys k ON k.id = c.api_key_id "
+            "WHERE lower(k.email) = lower($1) AND c.state = 'open' "
+            "AND c.created_at > now() - interval '25 hours'", email,
+        ):
+            paid = await sync.close_checkout(row["stripe_session_id"])
+            if paid is None:
+                continue
+            await sync.apply_checkout(paid)
+            if paid.get("payment_status") == "unpaid":
+                raise SystemExit(
+                    f"{email} has a payment still being confirmed. Nothing deleted; "
+                    "try again once it has cleared or failed."
+                )
+    if billing_enabled():
+        for row in await conn.fetch(
+            "SELECT s.stripe_subscription_id FROM subscriptions s "
+            "JOIN api_keys k ON k.id = s.api_key_id WHERE lower(k.email) = lower($1)", email,
+        ):
+            await sync.sync_subscription(row["stripe_subscription_id"])
+
+
+def _refuse_if_paid_for(email: str, live: list[dict], forfeit: bool) -> None:
+    """Stop unless every live subscription is cancelled AND its owner has agreed
+    to lose the time they have paid for."""
+    for s in live:
+        if not s["cancel_at_period_end"]:
+            raise SystemExit(
+                f"{email} has a live subscription ({s['stripe_subscription_id']}, key "
+                f"{s['key_prefix']}). Nothing deleted. They have to cancel first, or ask "
+                "you to cancel it for them in Stripe."
+            )
+    if live and not forfeit:
+        lines = []
+        for s in live:
+            end = s["paid_until"]
+            days = round((end - datetime.now(timezone.utc)).total_seconds() / 86400) if end else 0
+            lines.append(
+                f"  {s['key_prefix']}: paid until {end:%Y-%m-%d}, {max(days, 0)} days left"
+                if end else f"  {s['key_prefix']}: end date unknown"
+            )
+        raise SystemExit("\n".join([
+            f"{email} has cancelled, but has paid time left. Nothing deleted.", *lines,
+            "Tell them they would lose it. If they agree, add --forfeit-paid-time.",
+        ]))
+
+
 async def delete(args) -> None:
-    conn = await asyncpg.connect(dsn())
+    from app.billing import stripe_api
+
+    conn = await connect()
     try:
+        await _settle(conn, args.email, apply=args.yes)
+        live = await deletion_check(conn, args.email)
+        _refuse_if_paid_for(args.email, live, args.forfeit_paid_time)
+        if args.yes:
+            for s in live:  # before deleting: if Stripe refuses, we still hold the record
+                await stripe_api.cancel_subscription(s["stripe_subscription_id"])
         counts = await erase_subject(conn, args.email, apply=args.yes)
+    except stripe_api.StripeError as exc:
+        raise SystemExit(f"Stripe could not be asked, so nothing was deleted: {exc}") from exc
     finally:
         await conn.close()
 
@@ -205,7 +320,7 @@ def _validate_limit(value: int) -> int:
 
 async def set_limit(args) -> None:
     limit = _validate_limit(args.limit)
-    conn = await asyncpg.connect(dsn())
+    conn = await connect()
     try:
         # Only active keys. Raising a revoked key's limit is almost certainly a
         # mistyped prefix, and silently "succeeding" on one would hide it.
@@ -255,6 +370,10 @@ def build_parser() -> argparse.ArgumentParser:
              "a dry run unless --yes",
     )
     p.add_argument("--email", required=True)
+    p.add_argument(
+        "--forfeit-paid-time", action="store_true",
+        help="they have cancelled, and agreed to lose the time they paid for",
+    )
     p.add_argument("--yes", action="store_true", help="actually delete")
     p.set_defaults(fn=delete)
 

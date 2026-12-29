@@ -108,7 +108,7 @@ async def conn():
     await c.execute(f"CREATE SCHEMA {schema}")
     await c.execute(f"SET search_path TO {schema}")
     await c.execute(_KEYS_AND_LOG)
-    for name in ("003_key_requests.sql", "004_usage_daily.sql"):
+    for name in ("003_key_requests.sql", "004_usage_daily.sql", "005_billing.sql"):
         await c.execute((_MIGRATIONS / name).read_text(encoding="utf-8"))
     try:
         yield c
@@ -166,7 +166,10 @@ async def test_a_dry_run_counts_but_deletes_nothing(conn):
 
     counts = await manage_keys.erase_subject(conn, "ana@example.com", apply=False)
 
-    assert counts == {"api_keys": 2, "request_log": 2, "usage_daily": 2, "key_requests": 1}
+    assert counts == {
+        "api_keys": 2, "request_log": 2, "usage_daily": 2, "key_requests": 1,
+        "subscriptions": 0, "checkouts": 0, "manage_links": 0,
+    }
     assert await _rows(conn) == before
 
 
@@ -181,7 +184,10 @@ async def test_delete_erases_one_person_and_nobody_else(conn):
 
     counts = await manage_keys.erase_subject(conn, "Ana@Example.COM", apply=True)
 
-    assert counts == {"api_keys": 2, "request_log": 2, "usage_daily": 2, "key_requests": 1}
+    assert counts == {
+        "api_keys": 2, "request_log": 2, "usage_daily": 2, "key_requests": 1,
+        "subscriptions": 0, "checkouts": 0, "manage_links": 0,
+    }
     assert await _rows(conn) == {
         "api_keys": 1, "request_log": 2, "usage_daily": 1, "key_requests": 1,
     }
@@ -197,5 +203,8 @@ async def test_an_unknown_email_deletes_nothing(conn):
 
     counts = await manage_keys.erase_subject(conn, "nobody@example.com", apply=True)
 
-    assert counts == {"api_keys": 0, "request_log": 0, "usage_daily": 0, "key_requests": 0}
+    assert counts == {
+        "api_keys": 0, "request_log": 0, "usage_daily": 0, "key_requests": 0,
+        "subscriptions": 0, "checkouts": 0, "manage_links": 0,
+    }
     assert await _rows(conn) == before

@@ -60,8 +60,9 @@ CREATE TABLE request_log (
 
 
 class BillingDb:
-    def __init__(self, conn, maker):
+    def __init__(self, conn, maker, schema):
         self.conn = conn
+        self.schema = schema
         self.sessionmaker = maker
 
     async def add_key(self, email="ana@example.com", tier="free", daily_limit=1000,
@@ -105,7 +106,7 @@ async def billing_db(monkeypatch):
         maker = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
         monkeypatch.setattr(database, "AsyncSessionLocal", maker)
         monkeypatch.setattr(rate_limit, "AsyncSessionLocal", maker)
-        yield BillingDb(conn, maker)
+        yield BillingDb(conn, maker, schema)
     finally:
         if engine is not None:
             await engine.dispose()
