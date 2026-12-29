@@ -70,7 +70,7 @@ def _pending(status: int = 200):
 
 @router.get("/manage/upgrade")
 async def confirm_upgrade(key: KeyId = 0, session: Session = Depends(require_session)):
-    async with database.AsyncSessionLocal() as db:
+    async with database.BillingSessionLocal() as db:
         found = await my_keys(db, session.email, key)
     if not found:
         return no_such_key()
@@ -95,7 +95,7 @@ async def start_checkout(
 
 
 async def _start_checkout(key_id: int, start_now: bool, session: Session):
-    async with database.AsyncSessionLocal() as db, db.begin():
+    async with sync.CHECKOUTS, database.BillingSessionLocal() as db, db.begin():
         # A lock of our own, not the api_keys row: the limiter writes to that row
         # on every request, and Stripe can be slow.
         await db.execute(
@@ -154,7 +154,7 @@ async def done(session_id: str = ""):
         await sync.apply_checkout(await stripe_api.get_checkout(session_id))
     except stripe_api.StripeError:
         logger.exception("could not check a finished checkout; showing what we have")
-    async with database.AsyncSessionLocal() as db:
+    async with database.BillingSessionLocal() as db:
         key = (await db.execute(
             text("SELECT k.key_prefix, k.daily_limit FROM api_keys k JOIN subscriptions s "
                  "ON s.api_key_id = k.id AND s.status IN ('active', 'past_due') "
@@ -173,7 +173,7 @@ async def done(session_id: str = ""):
 async def _checkout_key(session_id: str) -> int | None:
     if not session_id.isprintable():
         return None
-    async with database.AsyncSessionLocal() as db:
+    async with database.BillingSessionLocal() as db:
         return (await db.execute(
             text("SELECT api_key_id FROM checkouts WHERE stripe_session_id = :s"),
             {"s": session_id},

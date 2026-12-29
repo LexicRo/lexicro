@@ -251,6 +251,14 @@ async def _settle(conn, email: str, apply: bool) -> None:
             "JOIN api_keys k ON k.id = s.api_key_id WHERE lower(k.email) = lower($1)", email,
         ):
             await sync.sync_subscription(row["stripe_subscription_id"])
+        keys = await conn.fetch("SELECT id FROM api_keys WHERE lower(email) = lower($1)", email)
+        held = {s["stripe_subscription_id"] for s in await deletion_check(conn, email)}
+        extra = set(await sync.live_for_keys({r["id"] for r in keys})) - held if keys else set()
+        if extra:
+            raise SystemExit(
+                f"{email} is also being charged for {', '.join(sorted(extra))}. Nothing "
+                "deleted. Cancel it in Stripe first."
+            )
 
 
 def _refuse_if_paid_for(email: str, live: list[dict], forfeit: bool) -> None:
@@ -279,6 +287,7 @@ def _refuse_if_paid_for(email: str, live: list[dict], forfeit: bool) -> None:
 
 
 async def delete(args) -> None:
+    from app import database
     from app.billing import stripe_api
 
     conn = await connect()
@@ -294,6 +303,7 @@ async def delete(args) -> None:
         raise SystemExit(f"Stripe could not be asked, so nothing was deleted: {exc}") from exc
     finally:
         await conn.close()
+        await database.billing_engine.dispose()
 
     summary = ", ".join(f"{table}: {n}" for table, n in counts.items())
     if not any(counts.values()):

@@ -7,6 +7,7 @@ only as hashes.
 
 from __future__ import annotations
 
+import re
 import secrets
 from dataclasses import dataclass
 
@@ -25,6 +26,10 @@ MAX_LINKS_PER_IP_24H = 5
 # Any fixed number: makes counting and inserting one step for all callers.
 _LINK_LOCK = 0x4C584D
 
+# One bare address. Mail services read `name <address>` and lists as the addresses
+# inside, which would let one person be mailed under any number of spellings.
+_ADDRESS = re.compile(r"""[^\s@<>,;:"()\[\]\\]+@[^\s@<>,;:"()\[\]\\]+\.[^\s@<>,;:"()\[\]\\]+""")
+
 
 @dataclass(frozen=True)
 class LinkRequest:
@@ -40,13 +45,7 @@ class Session:
 
 
 def _plausible(email: str) -> bool:
-    return (
-        len(email) <= 255
-        and email.isprintable()
-        and " " not in email
-        and "@" in email
-        and "." in email.rpartition("@")[2]
-    )
+    return len(email) <= 255 and email.isprintable() and _ADDRESS.fullmatch(email) is not None
 
 
 async def request_link(email: str, ip: str) -> LinkRequest:
@@ -58,7 +57,7 @@ async def request_link(email: str, ip: str) -> LinkRequest:
     email = email.strip().lower()
     if not _plausible(email):
         return LinkRequest("invalid", email)
-    async with database.AsyncSessionLocal() as db, db.begin():
+    async with database.BillingSessionLocal() as db, db.begin():
         await db.execute(text("SELECT pg_advisory_xact_lock(:n)"), {"n": _LINK_LOCK})
         recent = (await db.execute(
             text("SELECT count(*) FILTER (WHERE email = :e) AS by_email, "
@@ -83,7 +82,7 @@ async def open_session(token: str) -> str | None:
     One statement, so two clicks at once cannot both succeed.
     """
     session = secrets.token_urlsafe(32)
-    async with database.AsyncSessionLocal() as db, db.begin():
+    async with database.BillingSessionLocal() as db, db.begin():
         used = (await db.execute(
             text("UPDATE manage_links SET used_at = now(), session_hash = :s, "
                  "session_expires_at = now() + make_interval(secs => :ttl) "
@@ -99,7 +98,7 @@ async def require_session(request: Request) -> Session:
     sends them to ask for a link."""
     cookie = request.cookies.get(COOKIE, "")
     if cookie:
-        async with database.AsyncSessionLocal() as db:
+        async with database.BillingSessionLocal() as db:
             email = (await db.execute(
                 text("SELECT email FROM manage_links "
                      "WHERE session_hash = :s AND session_expires_at > now()"),

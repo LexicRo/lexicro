@@ -39,7 +39,7 @@ class Report:
 
 
 async def _held() -> dict[str, tuple]:
-    async with database.AsyncSessionLocal() as db:
+    async with database.BillingSessionLocal() as db:
         rows = await db.execute(text(
             "SELECT stripe_subscription_id, status, paid_until, cancel_at_period_end "
             "FROM subscriptions"
@@ -125,7 +125,7 @@ async def main() -> int:
     try:
         return await run()
     finally:
-        await database.engine.dispose()
+        await database.billing_engine.dispose()
 
 
 if __name__ == "__main__":

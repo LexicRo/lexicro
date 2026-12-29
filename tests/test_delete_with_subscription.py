@@ -168,3 +168,12 @@ async def test_revoke_warns_about_a_live_subscription(cli, billing_db, stripe):
     assert (await billing_db.key_row(key.key_prefix))["revoked_at"] is not None
     _, out = await cli("revoke", "--prefix", other.key_prefix)
     assert "WARNING" not in out
+
+
+async def test_delete_notices_a_second_subscription(cli, billing_db, stripe):
+    """A duplicate is never stored here, but it is still being charged for."""
+    key = await subscriber(billing_db, stripe, cancel_at_period_end=True)
+    stripe.subscription("sub_2", await billing_db.key_id(key))
+    refused, _ = await cli("delete", "--email", ANA, "--forfeit-paid-time", "--yes")
+    assert "sub_2" in refused and await keys_left(billing_db) == 1
+    assert stripe.count("cancel_subscription") == 0

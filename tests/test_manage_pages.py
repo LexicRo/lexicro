@@ -102,6 +102,16 @@ async def test_link_limits(web, billing_db, outbox):
     assert len(outbox) == 5
 
 
+@pytest.mark.parametrize("trick", [
+    "a<victim@example.com>", "a,victim@example.com", "a@b@example.com", "a;victim@example.com",
+    '"x"victim@example.com', "victim@example.com>",
+])
+async def test_the_email_limit_cannot_be_dodged(web, outbox, trick):
+    """A mail service reads `name <address>` as the address inside."""
+    assert (await ask(web, trick)).status_code == 200
+    assert outbox == []
+
+
 async def test_limits_reset_after_a_day(web, billing_db, outbox):
     await billing_db.add_key("ana@example.com")
     for _ in range(3):

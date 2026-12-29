@@ -277,3 +277,59 @@ async def test_nothing_here_exists_while_billing_is_off(web, monkeypatch, method
     monkeypatch.setenv("BILLING_ENABLED", "")
     response = await web.request(method, path)
     assert (response.status_code, response.json()) == (404, {"detail": "Not Found"})
+
+
+# ------------------------------------------------------------------ under load
+
+
+async def _others_are_served(billing_db, busy: list) -> None:
+    """Someone else's API requests keep being answered until `busy` is done."""
+    other = await billing_db.add_key("bob@example.com")
+    everything = asyncio.gather(*busy)
+    while not everything.done():
+        assert await asyncio.wait_for(call(other.secret), timeout=1) == 200
+        await asyncio.sleep(0.1)
+
+
+def slowed(monkeypatch, stripe, name, seconds):
+    real = getattr(stripe, name)
+
+    async def slow(*args):
+        await asyncio.sleep(seconds)
+        return await real(*args)
+
+    monkeypatch.setattr(stripe_api, name, slow)
+
+
+async def test_many_checkouts_at_once_do_not_stall_the_api(
+    buyer, billing_db, stripe, monkeypatch
+):
+    await buyer.start()
+    slowed(monkeypatch, stripe, "create_checkout", 0.25)
+    clicks = [asyncio.create_task(buyer.pay_button()) for _ in range(30)]
+    await _others_are_served(billing_db, clicks)
+    assert {r.status_code for r in await asyncio.gather(*clicks)} == {303}
+    assert [s["status"] for s in stripe.sessions.values()].count("open") == 1
+
+
+async def test_many_clicks_after_paying_do_not_stall_the_api(
+    buyer, billing_db, stripe, monkeypatch
+):
+    await buyer.start()
+    await buyer.pay_button()
+    stripe.pay("cs_1")
+    slowed(monkeypatch, stripe, "expire_checkout", 1)
+    clicks = [asyncio.create_task(buyer.pay_button()) for _ in range(30)]
+    await _others_are_served(billing_db, clicks)
+    assert {r.status_code for r in await asyncio.gather(*clicks)} == {409}
+
+
+async def test_many_done_pages_do_not_stall_the_api(web, buyer, billing_db, stripe, monkeypatch):
+    await buyer.start()
+    await buyer.pay_button()
+    stripe.pay("cs_1")
+    slowed(monkeypatch, stripe, "get_subscription", 0.25)
+    pages = [asyncio.create_task(web.get("/upgrade/done", params={"session_id": "cs_1"}))
+             for _ in range(30)]
+    await _others_are_served(billing_db, pages)
+    assert {r.status_code for r in await asyncio.gather(*pages)} == {200}

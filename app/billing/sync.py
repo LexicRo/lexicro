@@ -9,6 +9,8 @@ of times with the same result.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -20,6 +22,8 @@ from app.billing.config import (
     LIVE_STATUSES, STARTER_LIMIT, STARTER_LOOKUP_KEY, STARTER_TIER,
 )
 
+logger = logging.getLogger("lexicro.billing")
+
 CHECKOUT_EVENTS = ("checkout.session.completed", "checkout.session.async_payment_succeeded")
 SUBSCRIPTION_EVENTS = (
     "customer.subscription.created",
@@ -28,6 +32,12 @@ SUBSCRIPTION_EVENTS = (
 )
 REFUND_EVENT = "charge.refunded"
 
+# How many may wait for Stripe at once. Each holds a connection meanwhile, and a
+# checkout needs a second one part-way, so the two together must stay well under
+# database.BILLING_POOL. Take CHECKOUTS before SYNCS, never the other way round.
+CHECKOUTS = asyncio.Semaphore(3)
+SYNCS = asyncio.Semaphore(4)
+
 _MAX_KEY_ID = 2**31 - 1  # api_keys.id is an INTEGER
 
 
@@ -35,6 +45,7 @@ _MAX_KEY_ID = 2**31 - 1  # api_keys.id is an INTEGER
 class SyncResult:
     outcome: str  # applied | unchanged | unmatched | duplicate | ignored
     key_id: int | None = None
+    ended: bool = False
 
 
 def _is_starter(sub: dict) -> bool:
@@ -52,6 +63,8 @@ def _key_id(sub: dict) -> int | None:
 
 
 def _paid_until(sub: dict) -> datetime | None:
+    if sub.get("cancel_at"):  # set to end on a date
+        return datetime.fromtimestamp(sub["cancel_at"], timezone.utc)
     # The period lives on the subscription's items, not on the subscription.
     ends = [i["current_period_end"] for i in sub["items"]["data"] if i.get("current_period_end")]
     return datetime.fromtimestamp(max(ends), timezone.utc) if ends else None
@@ -65,7 +78,7 @@ async def sync_subscription(sub_id: str) -> SyncResult:
     row is locked only AFTER it: the limiter updates that row on every request,
     so a slow Stripe must never be waited for while holding it.
     """
-    async with database.AsyncSessionLocal() as db, db.begin():
+    async with SYNCS, database.BillingSessionLocal() as db, db.begin():
         await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:s))"), {"s": sub_id})
         # Not found is an error, never "it has ended": Stripe keeps ended
         # subscriptions, so it means we are asking with the wrong Stripe key.
@@ -73,7 +86,25 @@ async def sync_subscription(sub_id: str) -> SyncResult:
         result, problem = await _apply(db, sub)
     if problem:
         await email.alert_admin(f"Subscription {sub_id} needs a look", problem)
+    if result.ended:
+        await _hand_over(result.key_id, sub_id)
     return result
+
+
+async def live_for_keys(key_ids: set[int]) -> list[str]:
+    """Live Starter subscriptions at Stripe for these keys, held here or not."""
+    subs = await stripe_api.list_subscriptions(await stripe_api.starter_price_id())
+    return [s["id"] for s in subs if s["status"] in LIVE_STATUSES and _key_id(s) in key_ids]
+
+
+async def _hand_over(key_id: int, ended: str) -> None:
+    """A key's subscription ended. If a second one is still being paid for, the
+    key belongs on that one. Best effort: the nightly check does the same."""
+    try:
+        for sub_id in set(await live_for_keys({key_id})) - {ended}:
+            await sync_subscription(sub_id)
+    except stripe_api.StripeError:
+        logger.exception("could not look for another subscription for key %s", key_id)
 
 
 async def _apply(db, sub: dict) -> tuple[SyncResult, str | None]:
@@ -121,7 +152,7 @@ async def _apply(db, sub: dict) -> tuple[SyncResult, str | None]:
             )
 
     paid_until = _paid_until(sub)
-    ending = bool(sub.get("cancel_at_period_end"))
+    ending = bool(sub.get("cancel_at_period_end") or sub.get("cancel_at"))
     if held and (held.status, held.paid_until, held.cancel_at_period_end) == (
         status, paid_until, ending
     ):
@@ -132,9 +163,11 @@ async def _apply(db, sub: dict) -> tuple[SyncResult, str | None]:
         "pu": paid_until, "end": ending,
     }
     if held is None:
+        # The newest page: only one can be open at a time, and "completed" would
+        # find an earlier subscription's if this one's message is still on its way.
         consent = (await db.execute(
             text("SELECT start_now_at, start_now_version FROM checkouts WHERE api_key_id = :k "
-                 "ORDER BY (state = 'complete') DESC, created_at DESC LIMIT 1"), {"k": key.id}
+                 "AND state <> 'expired' ORDER BY created_at DESC LIMIT 1"), {"k": key.id}
         )).first()
         await db.execute(
             text("INSERT INTO subscriptions (stripe_subscription_id, stripe_customer_id, "
@@ -161,7 +194,7 @@ async def _apply(db, sub: dict) -> tuple[SyncResult, str | None]:
         await _set_plan(db, key.id, STARTER_TIER, max(key.daily_limit, STARTER_LIMIT))
     elif was_live and not live:
         await _set_plan(db, key.id, held.restore_tier, held.restore_limit)
-    return SyncResult("applied", key.id), None
+    return SyncResult("applied", key.id, ended=was_live and not live), None
 
 
 async def _set_plan(db, key_id: int, tier: str, daily_limit: int) -> None:
@@ -174,7 +207,7 @@ async def _set_plan(db, key_id: int, tier: str, daily_limit: int) -> None:
 async def apply_checkout(session: dict) -> SyncResult | None:
     """A Checkout page's outcome. None if it has produced no subscription."""
     if session.get("status") == "complete":
-        async with database.AsyncSessionLocal() as db, db.begin():
+        async with database.BillingSessionLocal() as db, db.begin():
             await db.execute(
                 text("UPDATE checkouts SET state = 'complete' WHERE stripe_session_id = :s"),
                 {"s": session["id"]},
@@ -225,7 +258,7 @@ async def _apply_refund(charge: dict) -> None:
 
 
 async def _held(sub_id: str) -> bool:
-    async with database.AsyncSessionLocal() as db:
+    async with database.BillingSessionLocal() as db:
         return (await db.execute(
             text("SELECT 1 FROM subscriptions WHERE stripe_subscription_id = :s"), {"s": sub_id}
         )).first() is not None
@@ -234,7 +267,7 @@ async def _held(sub_id: str) -> bool:
 async def handle_event(event: dict) -> None:
     """Act on one Stripe message, once. Raises if it could not be handled, and
     then does not record it, so that Stripe's retry gets another go."""
-    async with database.AsyncSessionLocal() as db:
+    async with database.BillingSessionLocal() as db:
         if (await db.execute(
             text("SELECT 1 FROM stripe_events WHERE event_id = :e"), {"e": event["id"]}
         )).first():
@@ -248,7 +281,7 @@ async def handle_event(event: dict) -> None:
     elif kind == REFUND_EVENT:
         await _apply_refund(obj)
 
-    async with database.AsyncSessionLocal() as db, db.begin():
+    async with database.BillingSessionLocal() as db, db.begin():
         await db.execute(
             text("INSERT INTO stripe_events (event_id) VALUES (:e) ON CONFLICT DO NOTHING"),
             {"e": event["id"]},

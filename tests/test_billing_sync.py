@@ -284,3 +284,58 @@ async def test_verification_email_still_has_both_parts(outbox):
     await email_module.send_verification_email("a@b.co", "Ana", "https://x/verify")
     assert outbox[0].to == "a@b.co"
     assert "https://x/verify" in outbox[0].text and "https://x/verify" in outbox[0].html
+
+
+# ------------------------------------------------------- found by the review
+
+
+async def test_a_returning_customer_has_the_new_consent_recorded(billing_db, stripe):
+    key = await billing_db.add_key()
+    key_id = await billing_db.key_id(key)
+    old, new = (datetime(y, 1, 5, tzinfo=timezone.utc) for y in (2027, 2028))
+    for session, state, at, version in (("cs_1", "complete", old, "old-text"),
+                                        ("cs_2", "open", new, "new-text")):
+        await billing_db.conn.execute(
+            "INSERT INTO checkouts (stripe_session_id, api_key_id, state, start_now_at, "
+            "start_now_version, created_at) VALUES ($1, $2, $3, $4, $5, $4)",
+            session, key_id, state, at, version)
+    stripe.subscription("sub_2", key_id)
+    await sync.sync_subscription("sub_2")  # before checkout.session.completed arrives
+    row = await held(billing_db, "sub_2")
+    assert (row["start_now_at"], row["start_now_version"]) == (new, "new-text")
+
+
+async def test_a_second_subscription_takes_over_when_the_first_ends(billing_db, stripe, outbox):
+    """They are still paying for the second one."""
+    key = await billing_db.add_key()
+    key_id = await billing_db.key_id(key)
+    stripe.subscription("sub_1", key_id)
+    stripe.subscription("sub_2", key_id)
+    for sub_id in ("sub_1", "sub_2"):
+        await sync.sync_subscription(sub_id)
+    stripe.subs["sub_1"]["status"] = "canceled"
+    await sync.sync_subscription("sub_1")
+    assert await plan(billing_db, key) == ("starter", 10000)
+    row = await held(billing_db, "sub_2")
+    assert (row["status"], row["restore_limit"]) == ("active", 1000)
+
+
+async def test_an_ending_is_applied_even_if_the_second_look_fails(billing_db, stripe):
+    key = await billing_db.add_key()
+    stripe.subscription(key_id=await billing_db.key_id(key))
+    await sync.sync_subscription("sub_1")
+    stripe.subs["sub_1"]["status"] = "canceled"
+    stripe.failing.add("list_subscriptions")
+    await sync.sync_subscription("sub_1")
+    assert await plan(billing_db, key) == ("free", 1000)
+
+
+async def test_an_end_date_counts_as_cancelled(billing_db, stripe):
+    key = await billing_db.add_key()
+    sub = stripe.subscription(key_id=await billing_db.key_id(key))
+    sub["cancel_at"] = int(datetime(2027, 3, 1, tzinfo=timezone.utc).timestamp())
+    await sync.sync_subscription("sub_1")
+    row = await held(billing_db)
+    assert row["cancel_at_period_end"] is True
+    assert row["paid_until"] == datetime(2027, 3, 1, tzinfo=timezone.utc)
+    assert await plan(billing_db, key) == ("starter", 10000)

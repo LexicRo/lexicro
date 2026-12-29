@@ -101,7 +101,7 @@ async def use_link(token: str = Form("")):
 
 @router.get("/manage/keys")
 async def your_keys(session: Session = Depends(require_session)):
-    async with database.AsyncSessionLocal() as db:
+    async with database.BillingSessionLocal() as db:
         keys = await my_keys(db, session.email)
     listed = "".join(_key_html(k) for k in keys) or "<p>You have no active keys.</p>"
     return page("Your keys", f"""
@@ -142,7 +142,7 @@ def _key_html(key) -> str:
 
 @router.get("/manage/replace")
 async def confirm_replace(key: KeyId = 0, session: Session = Depends(require_session)):
-    async with database.AsyncSessionLocal() as db:
+    async with database.BillingSessionLocal() as db:
         found = await my_keys(db, session.email, key)
     if not found:
         return no_such_key()
@@ -165,7 +165,7 @@ async def do_replace(
     session: Session = Depends(require_session),
 ):
     check_csrf(session, csrf)
-    async with database.AsyncSessionLocal() as db, db.begin():
+    async with database.BillingSessionLocal() as db, db.begin():
         found = await my_keys(db, session.email, key)
         new = await replace_key(db, key, session.email) if found else None
     if new is None:

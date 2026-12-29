@@ -5,6 +5,7 @@ that schema ALONE: a table missing from it fails loudly instead of falling
 through to the developer's own data.
 """
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -24,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
 from app import database
-from app.billing import stripe_api
+from app.billing import stripe_api, sync
 from app.keys import generate_key
 from app.middleware import rate_limit
 
@@ -94,7 +95,7 @@ async def billing_db(monkeypatch):
         pytest.skip(f"no database reachable: {exc}")
     schema = f"test_billing_{uuid.uuid4().hex[:12]}"
     await conn.execute(f"CREATE SCHEMA {schema}")
-    engine = None
+    engine = billing_engine = None
     try:
         await conn.execute(f"SET search_path TO {schema}")
         await conn.execute(BASE_SCHEMA)
@@ -103,13 +104,23 @@ async def billing_db(monkeypatch):
         engine = create_async_engine(
             DATABASE_URL, connect_args={"server_settings": {"search_path": schema}}
         )
+        # Two pools, as in production: what matters is that one cannot starve the other.
+        billing_engine = create_async_engine(
+            DATABASE_URL, connect_args={"server_settings": {"search_path": schema}},
+            **database.BILLING_POOL,
+        )
         maker = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-        monkeypatch.setattr(database, "AsyncSessionLocal", maker)
+        monkeypatch.setattr(database, "BillingSessionLocal", sessionmaker(
+            billing_engine, class_=AsyncSession, expire_on_commit=False))
+        # A semaphore belongs to the event loop that first waited on it; each test has its own.
+        monkeypatch.setattr(sync, "CHECKOUTS", asyncio.Semaphore(sync.CHECKOUTS._value))
+        monkeypatch.setattr(sync, "SYNCS", asyncio.Semaphore(sync.SYNCS._value))
         monkeypatch.setattr(rate_limit, "AsyncSessionLocal", maker)
         yield BillingDb(conn, maker, schema)
     finally:
-        if engine is not None:
-            await engine.dispose()
+        for e in (engine, billing_engine):
+            if e is not None:
+                await e.dispose()
         await conn.execute(f"DROP SCHEMA {schema} CASCADE")
         await conn.close()
 
